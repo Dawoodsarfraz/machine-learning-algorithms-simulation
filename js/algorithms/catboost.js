@@ -1,305 +1,307 @@
-const catboostCanvas = document.getElementById('catboost-canvas');
-const catboostCtx = catboostCanvas.getContext('2d');
+/* ================= CATBOOST SIMULATOR (Patient Diagnosis Dataset) ================= */
+/* Gradient boosted multi-level decision trees with residual fitting */
 let catTrees = [];
+let catData = null;
+
+const CAT_FEATURES = [
+  ['temperature', 'numeric'], ['age', 'numeric'],
+  ['bloodPressure', 'categorical'], ['cough', 'categorical'],
+  ['fatigue', 'categorical'], ['headache', 'categorical']
+];
 
 function catRows() {
-  return TENNIS_DATA.map(row => ({
+  if (!catData) catData = generatePatientData();
+  return catData.map(row => ({
     temperature: row.temperature,
-    outlook: row.outlook,
-    humidity: row.humidity,
-    wind: row.wind,
-    y: row.tennis,
-    x: (row.temperature - 17.7) / (29.4 - 17.7),
-    plotY: row.humidity === 'Normal' ? 0.28 : 0.72
+    bloodPressure: row.bloodPressure,
+    cough: row.cough,
+    fatigue: row.fatigue,
+    headache: row.headache,
+    age: row.age,
+    y: row.sick
   }));
 }
 
-function catMatches(row, stump) {
-  if (stump.type === 'numeric') return row[stump.feature] <= stump.threshold;
-  return stump.leftValues.has(row[stump.feature]);
+function catNodeMatches(row, node) {
+  if (node.type === 'numeric') return row[node.feature] <= node.threshold;
+  return node.leftValues.has(row[node.feature]);
 }
 
-function residualStump(rows, residuals) {
-  const features = [
-    ['temperature', 'numeric'],
-    ['outlook', 'categorical'],
-    ['humidity', 'categorical'],
-    ['wind', 'categorical']
-  ];
-  let best = null;
+/* Build a residual tree of given depth */
+function buildCatResidualTree(rows, residuals, indices, depth, maxDepth) {
+  const myResiduals = indices.map(i => residuals[i]);
+  const value = myResiduals.reduce((a, b) => a + b, 0) / myResiduals.length;
+  const posCount = indices.filter(i => rows[i].y === 1).length;
+  const node = { value, sampleCount: indices.length, depth, sampleIds: indices, samples: indices.map(i => rows[i]), positiveCount: posCount };
 
-  for (const [feature, type] of features) {
+  if (depth >= maxDepth || indices.length < 4) return node;
+
+  let bestGain = -Infinity, bestSplit = null;
+  const parentLoss = myResiduals.reduce((sum, r) => sum + (r - value) ** 2, 0);
+
+  for (const [feature, type] of CAT_FEATURES) {
     if (type === 'numeric') {
-      const sorted = rows.map((row, index) => ({ row, residual: residuals[index], index }))
-        .sort((a, b) => a.row[feature] - b.row[feature]);
-      for (let i = 0; i < sorted.length - 1; i++) {
-        if (sorted[i].row[feature] === sorted[i + 1].row[feature]) continue;
-        const threshold = (sorted[i].row[feature] + sorted[i + 1].row[feature]) / 2;
-        const left = sorted.filter(item => item.row[feature] <= threshold);
-        const right = sorted.filter(item => item.row[feature] > threshold);
-        const leftValue = left.reduce((sum, item) => sum + item.residual, 0) / left.length;
-        const rightValue = right.reduce((sum, item) => sum + item.residual, 0) / right.length;
-        const loss = left.reduce((sum, item) => sum + (item.residual - leftValue) ** 2, 0) +
-          right.reduce((sum, item) => sum + (item.residual - rightValue) ** 2, 0);
-        if (!best || loss < best.loss) {
-          best = { feature, type, threshold, leftValue, rightValue, loss };
-        }
+      const sorted = indices.map(i => ({ i, val: rows[i][feature], r: residuals[i] }))
+        .sort((a, b) => a.val - b.val);
+      for (let k = 0; k < sorted.length - 1; k++) {
+        if (sorted[k].val === sorted[k + 1].val) continue;
+        const threshold = (sorted[k].val + sorted[k + 1].val) / 2;
+        const left = sorted.filter(s => s.val <= threshold);
+        const right = sorted.filter(s => s.val > threshold);
+        if (!left.length || !right.length) continue;
+        const lMean = left.reduce((s, x) => s + x.r, 0) / left.length;
+        const rMean = right.reduce((s, x) => s + x.r, 0) / right.length;
+        const childLoss = left.reduce((s, x) => s + (x.r - lMean) ** 2, 0) +
+          right.reduce((s, x) => s + (x.r - rMean) ** 2, 0);
+        const gain = parentLoss - childLoss;
+        if (gain > bestGain)
+          bestSplit = { feature, type, threshold, leftIdx: left.map(s => s.i), rightIdx: right.map(s => s.i) };
+        bestGain = Math.max(bestGain, gain);
       }
     } else {
-      const values = [...new Set(rows.map(row => row[feature]))];
+      const values = [...new Set(indices.map(i => rows[i][feature]))];
+      if (values.length < 2) continue;
       for (let mask = 1; mask < (1 << values.length) - 1; mask++) {
-        const leftValues = new Set(values.filter((_, index) => mask & (1 << index)));
-        const left = rows.map((row, index) => ({ row, residual: residuals[index], index }))
-          .filter(item => leftValues.has(item.row[feature]));
-        const right = rows.map((row, index) => ({ row, residual: residuals[index], index }))
-          .filter(item => !leftValues.has(item.row[feature]));
+        const leftValues = new Set(values.filter((_, j) => mask & (1 << j)));
+        const left = indices.filter(i => leftValues.has(rows[i][feature]));
+        const right = indices.filter(i => !leftValues.has(rows[i][feature]));
         if (!left.length || !right.length) continue;
-        const leftValue = left.reduce((sum, item) => sum + item.residual, 0) / left.length;
-        const rightValue = right.reduce((sum, item) => sum + item.residual, 0) / right.length;
-        const loss = left.reduce((sum, item) => sum + (item.residual - leftValue) ** 2, 0) +
-          right.reduce((sum, item) => sum + (item.residual - rightValue) ** 2, 0);
-        if (!best || loss < best.loss) {
-          best = { feature, type, leftValues, leftValue, rightValue, loss };
-        }
+        const lResids = left.map(i => residuals[i]);
+        const rResids = right.map(i => residuals[i]);
+        const lMean = lResids.reduce((a, b) => a + b, 0) / lResids.length;
+        const rMean = rResids.reduce((a, b) => a + b, 0) / rResids.length;
+        const childLoss = lResids.reduce((s, r) => s + (r - lMean) ** 2, 0) +
+          rResids.reduce((s, r) => s + (r - rMean) ** 2, 0);
+        const gain = parentLoss - childLoss;
+        if (gain > bestGain)
+          bestSplit = { feature, type, leftValues, leftIdx: left, rightIdx: right };
+        bestGain = Math.max(bestGain, gain);
       }
     }
   }
-  return best;
+
+  if (!bestSplit || bestGain <= 0) return node;
+  node.feature = bestSplit.feature;
+  node.type = bestSplit.type;
+  node.threshold = bestSplit.threshold;
+  node.leftValues = bestSplit.leftValues;
+  node.splitLabel = bestSplit.type === 'numeric'
+    ? `${featureLabel(bestSplit.feature)} \u2264 ${bestSplit.threshold.toFixed(1)}`
+    : `${featureLabel(bestSplit.feature)} \u2208 {${[...bestSplit.leftValues].join(', ')}}`;
+  node.left = buildCatResidualTree(rows, residuals, bestSplit.leftIdx, depth + 1, maxDepth);
+  node.right = buildCatResidualTree(rows, residuals, bestSplit.rightIdx, depth + 1, maxDepth);
+  return node;
 }
 
-function catScore(row) {
-  let score = 0;
-  for (const tree of catTrees) {
-    score += tree.leftValue;
-  }
-  // Recompute correctly: each stump stores a branch value for this row.
-  score = 0;
-  for (const tree of catTrees) {
-    score += catMatches(row, tree) ? tree.leftValue : tree.rightValue;
-  }
-  return sigmoid(score);
+function catTreePredict(node, row) {
+  if (!node.feature) return node.value;
+  const goLeft = node.type === 'numeric'
+    ? row[node.feature] <= node.threshold
+    : node.leftValues.has(row[node.feature]);
+  return goLeft ? catTreePredict(node.left, row) : catTreePredict(node.right, row);
 }
 
 function trainCatBoost() {
   const rounds = Number(document.getElementById('catboost-round').value);
   const learningRate = Number(document.getElementById('catboost-lr').value);
+  const treeDepth = Number(document.getElementById('catboost-depth').value);
   const rows = catRows();
   let logits = rows.map(() => 0);
   catTrees = [];
 
   for (let round = 0; round < rounds; round++) {
-    const residuals = rows.map((row, index) => row.y - sigmoid(logits[index]));
-    const stump = residualStump(rows, residuals);
-    if (!stump) break;
-    catTrees.push(stump);
-    rows.forEach((row, index) => {
-      logits[index] += learningRate * (catMatches(row, stump) ? stump.leftValue : stump.rightValue);
+    const residuals = rows.map((row, i) => row.y - sigmoid(logits[i]));
+    const indices = rows.map((_, i) => i);
+    const tree = buildCatResidualTree(rows, residuals, indices, 0, treeDepth);
+    if (!tree.feature && catTrees.length > 0) break; // no useful split
+    tree.learningRate = learningRate;
+    catTrees.push(tree);
+    rows.forEach((row, i) => {
+      logits[i] += learningRate * catTreePredict(tree, row);
     });
   }
-
-  // Store learning rate in every stump for clear explanations and stable probability rendering.
-  catTrees.forEach(tree => { tree.learningRate = learningRate; });
-  drawCatBoost();
   updateCatMetrics();
 }
 
 function catProbability(row) {
-  let logits = 0;
-  for (const tree of catTrees) {
-    logits += tree.learningRate * (catMatches(row, tree) ? tree.leftValue : tree.rightValue);
-  }
-  return sigmoid(logits);
+  let logit = 0;
+  for (const tree of catTrees) logit += tree.learningRate * catTreePredict(tree, row);
+  return sigmoid(logit);
 }
 
 function updateCatMetrics() {
   const rows = catRows();
   const correct = rows.filter(row => Number(catProbability(row) >= 0.5) === row.y).length;
-  document.getElementById('catboost-accuracy').textContent =
-    `${Math.round(100 * correct / rows.length)}%`;
+  document.getElementById('catboost-accuracy').textContent = `${Math.round(100 * correct / rows.length)}%`;
   document.getElementById('catboost-trees').textContent = catTrees.length;
-  document.getElementById('catboost-rules').textContent = catTrees.map((tree, index) => {
-    const split = tree.type === 'numeric'
-      ? `${tree.feature} <= ${tree.threshold.toFixed(1)}`
-      : `${tree.feature} in {${[...tree.leftValues].join(', ')}}`;
-    return `${index + 1}. ${split} · residual split loss=${tree.loss.toFixed(3)}`;
+  document.getElementById('catboost-rules').textContent = catTrees.map((tree, i) => {
+    return `Tree ${i + 1}: ${tree.splitLabel || 'leaf'} (lr=${tree.learningRate.toFixed(2)})`;
   }).join('\n');
   drawCatStructure();
 }
 
-function resetCatBoost() {
+function initCatBoost() {
+  catData = null;
   catTrees = [];
-  drawCatBoost();
+  trainCatBoost();
+  renderDatasetTable('catboost-dataset-table', catData,
+    [{ key: 'temperature', label: 'Temp' }, { key: 'bloodPressure', label: 'BP' },
+     { key: 'cough', label: 'Cough' }, { key: 'fatigue', label: 'Fatigue' },
+     { key: 'headache', label: 'Headache' }, { key: 'age', label: 'Age' }],
+    'sick', { _header: 'Sick', 1: { text: 'YES', positive: true }, 0: { text: 'NO', positive: false } },
+    'Patient Diagnosis Dataset');
+}
+
+function resetCatBoost() {
+  catData = null;
+  catTrees = [];
   drawCatStructure();
   document.getElementById('catboost-accuracy').textContent = '0%';
   document.getElementById('catboost-trees').textContent = '0';
   document.getElementById('catboost-rules').textContent = 'Press Train to build residual trees.';
 }
 
-function drawCatBoost() {
-  const w = catboostCanvas.width;
-  const h = catboostCanvas.height;
-  const cell = 8;
-  catboostCtx.clearRect(0, 0, w, h);
+/* ---- Tree structure drawing (proper multi-level) ---- */
+function catNodeDepth(node) {
+  if (!node.feature) return 0;
+  return 1 + Math.max(catNodeDepth(node.left), catNodeDepth(node.right));
+}
+function catNodeLeaves(node) {
+  if (!node.feature) return 1;
+  return catNodeLeaves(node.left) + catNodeLeaves(node.right);
+}
 
-  for (let px = 0; px < w; px += cell) {
-    for (let py = 0; py < h; py += cell) {
-      const row = {
-        temperature: 17.7 + (px / w) * (29.4 - 17.7),
-        outlook: 'Overcast',
-        humidity: py / h < 0.5 ? 'Normal' : 'High',
-        wind: 'Weak'
-      };
-      const probability = catProbability(row);
-      const label = probability >= 0.5 ? 1 : 0;
-      catboostCtx.fillStyle = `${KNN_COLORS[label]}28`;
-      catboostCtx.fillRect(px, py, cell, cell);
-    }
-  }
+function catNodeHeight(node) {
+  const maxRows = 6;
+  const n = node.samples ? Math.min(node.samples.length, maxRows) : 0;
+  const tableH = n > 0 ? (18 + n * 15 + (node.samples.length > maxRows ? 15 : 0) + 4) : 0;
+  return 68 + tableH + 6;
+}
 
-  function catSplitLabel(tree) {
-    if (tree.type === 'numeric') {
-      return `${tree.feature[0].toUpperCase()}${tree.feature.slice(1)} <= ${tree.threshold.toFixed(1)}`;
-    }
-    return `${tree.feature[0].toUpperCase()}${tree.feature.slice(1)} in {${[...tree.leftValues].join(', ')}}`;
-  }
-
-  function drawCatStructure() {
-    const canvas = document.getElementById('catboost-structure-canvas');
-    const ctx = canvas.getContext('2d');
-    const rowHeight = 108;
-    canvas.height = Math.max(360, catTrees.length * rowHeight + 20);
-    const w = canvas.width;
-    const h = canvas.height;
-    ctx.clearRect(0, 0, w, h);
-
-    if (!catTrees.length) {
-      ctx.fillStyle = '#94a3b8';
-      ctx.textAlign = 'center';
-      ctx.font = '600 14px system-ui';
-      ctx.fillText('CatBoost will display one residual tree per boosting round', w / 2, h / 2);
-      return;
-    }
-
-    catTrees.forEach((tree, index) => {
-      const centerX = w / 2;
-      const rootY = 18 + index * rowHeight;
-      const leafY = rootY + 62;
-
-      ctx.beginPath();
-      ctx.moveTo(centerX, rootY + 48);
-      ctx.lineTo(centerX - 190, leafY);
-      ctx.moveTo(centerX, rootY + 48);
-      ctx.lineTo(centerX + 190, leafY);
-      ctx.strokeStyle = '#64748b';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      ctx.fillStyle = '#1e293b';
-      ctx.strokeStyle = '#22c55e';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.roundRect(centerX - 150, rootY, 300, 48, 8);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#f8fafc';
-      ctx.textAlign = 'center';
-      ctx.font = '700 12px system-ui';
-      ctx.fillText(`Residual Tree ${index + 1}: ${catSplitLabel(tree)}`, centerX, rootY + 20);
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '11px ui-monospace, monospace';
-      ctx.fillText(`loss=${tree.loss.toFixed(3)}  lr=${tree.learningRate.toFixed(2)}`, centerX, rootY + 38);
-
-      for (const [x, value, label] of [
-        [centerX - 190, tree.leftValue, 'IN'],
-        [centerX + 190, tree.rightValue, 'OUT']
-      ]) {
-        ctx.fillStyle = '#334155';
-        ctx.strokeStyle = '#22c55e';
-        ctx.beginPath();
-        ctx.roundRect(x - 64, leafY - 18, 128, 36, 8);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = '#f8fafc';
-        ctx.font = '700 11px system-ui';
-        ctx.fillText(`${label}: residual ${value >= 0 ? '+' : ''}${value.toFixed(3)}`, x, leafY + 5);
-      }
-
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '600 11px system-ui';
-      ctx.fillText('IN group', centerX - 95, rootY + 57);
-      ctx.fillText('OUT group', centerX + 95, rootY + 57);
-    });
-  }
-
-  for (const row of catRows()) {
-    catboostCtx.beginPath();
-    catboostCtx.arc(row.x * w, (1 - row.plotY) * h, 6, 0, Math.PI * 2);
-    catboostCtx.fillStyle = KNN_COLORS[row.y];
-    catboostCtx.fill();
-    catboostCtx.strokeStyle = '#090d16';
-    catboostCtx.lineWidth = 1.2;
-    catboostCtx.stroke();
-  }
+function catMaxNodeH(node, d, level) {
+  if (d === level) return catNodeHeight(node);
+  if (!node.feature) return 0;
+  return Math.max(catMaxNodeH(node.left, d + 1, level), catMaxNodeH(node.right, d + 1, level));
 }
 
 function drawCatStructure() {
   const canvas = document.getElementById('catboost-structure-canvas');
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
-  const rowHeight = 108;
-  canvas.height = Math.max(360, catTrees.length * rowHeight + 20);
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-
   if (!catTrees.length) {
-    ctx.fillStyle = '#94a3b8';
-    ctx.textAlign = 'center';
-    ctx.font = '600 14px system-ui';
-    ctx.fillText('CatBoost will display one residual tree per boosting round', canvas.width / 2, canvas.height / 2);
+    canvas.height = 360;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#94a3b8'; ctx.textAlign = 'center'; ctx.font = '600 14px system-ui';
+    ctx.fillText('CatBoost will display residual trees after training', canvas.width / 2, canvas.height / 2);
     return;
   }
 
-  catTrees.forEach((tree, index) => {
-    const cx = canvas.width / 2;
-    const rootY = 18 + index * rowHeight;
-    const leafY = rootY + 62;
-    const split = tree.type === 'numeric'
-      ? `${tree.feature} <= ${tree.threshold.toFixed(1)}`
-      : `${tree.feature} in {${[...tree.leftValues].join(', ')}}`;
-
-    ctx.beginPath();
-    ctx.moveTo(cx, rootY + 48);
-    ctx.lineTo(cx - 190, leafY);
-    ctx.moveTo(cx, rootY + 48);
-    ctx.lineTo(cx + 190, leafY);
-    ctx.strokeStyle = '#64748b';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    ctx.fillStyle = '#1e293b';
-    ctx.strokeStyle = '#22c55e';
-    ctx.beginPath();
-    ctx.roundRect(cx - 150, rootY, 300, 48, 8);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#f8fafc';
-    ctx.textAlign = 'center';
-    ctx.font = '700 12px system-ui';
-    ctx.fillText(`Residual Tree ${index + 1}: ${split}`, cx, rootY + 20);
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '11px ui-monospace, monospace';
-    ctx.fillText(`loss=${tree.loss.toFixed(3)}  lr=${tree.learningRate.toFixed(2)}`, cx, rootY + 38);
-
-    [[cx - 190, tree.leftValue, 'IN'], [cx + 190, tree.rightValue, 'OUT']].forEach(([x, value, branch]) => {
-      ctx.fillStyle = '#334155';
-      ctx.strokeStyle = '#22c55e';
-      ctx.beginPath();
-      ctx.roundRect(x - 64, leafY - 18, 128, 36, 8);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = '700 11px system-ui';
-      ctx.fillText(`${branch}: residual ${value >= 0 ? '+' : ''}${value.toFixed(3)}`, x, leafY + 5);
-    });
+  let totalHeight = 10;
+  const treeOffsets = [];
+  catTrees.forEach((tree) => {
+    treeOffsets.push(totalHeight);
+    const depth = catNodeDepth(tree);
+    let treeH = 24;
+    for (let d = 0; d <= depth; d++) {
+      treeH += catMaxNodeH(tree, 0, d) + 30;
+    }
+    totalHeight += treeH + 20;
   });
+  canvas.height = Math.max(360, totalHeight);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  catTrees.forEach((tree, t) => {
+    drawCatBoostTree(ctx, tree, t, treeOffsets[t], canvas.width);
+  });
+}
+
+function drawCatBoostTree(ctx, root, treeIndex, baseY, canvasWidth) {
+  const depth = catNodeDepth(root);
+  const leaves = catNodeLeaves(root);
+  const nodeW = 160, infoH = 68;
+  const usableWidth = canvasWidth - 40;
+  const tableW = Math.max(nodeW, 210);
+  const accentColor = '#22c55e';
+  const catFeatures = [['temperature', 'numeric', 'Temp'], ['age', 'numeric', 'Age'], ['bloodPressure', 'categorical', 'BP'], ['cough', 'categorical', 'Cough']];
+
+  // Calculate level Y offsets
+  const levelY = [0];
+  for (let d = 0; d <= depth; d++) {
+    const maxH = catMaxNodeH(root, 0, d);
+    if (d < depth) levelY[d + 1] = levelY[d] + maxH + 30;
+  }
+
+  ctx.fillStyle = '#64748b'; ctx.font = '700 11px system-ui'; ctx.textAlign = 'left';
+  ctx.fillText(`CatBoost Tree ${treeIndex + 1}  (depth=${depth}, leaves=${leaves}, lr=${root.learningRate.toFixed(2)})`, 20, baseY + 12);
+  const treeBaseY = baseY + 24;
+
+  const positions = new Map();
+  let leafIdx = 0;
+  function assignX(n) {
+    if (!n.feature) {
+      const x = leaves === 1 ? canvasWidth / 2 : 20 + ((leafIdx + 0.5) / leaves) * usableWidth;
+      positions.set(n, x); leafIdx++; return x;
+    }
+    const lx = assignX(n.left), rx = assignX(n.right);
+    positions.set(n, (lx + rx) / 2); return (lx + rx) / 2;
+  }
+  assignX(root);
+
+  function drawN(n, d) {
+    const x = positions.get(n), y = treeBaseY + levelY[d];
+    const isLeaf = !n.feature;
+    const neg = n.sampleCount - n.positiveCount;
+    const nodeFullH = catNodeHeight(n);
+
+    if (n.feature) {
+      const lx = positions.get(n.left), rx = positions.get(n.right);
+      const childY = treeBaseY + levelY[d + 1];
+      ctx.beginPath(); ctx.moveTo(x, y + nodeFullH); ctx.lineTo(lx, childY);
+      ctx.moveTo(x, y + nodeFullH); ctx.lineTo(rx, childY);
+      ctx.strokeStyle = '#475569'; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.font = '600 9px system-ui'; ctx.textAlign = 'center';
+      ctx.fillStyle = '#22c55e'; ctx.fillText('True', (x + lx) / 2, (y + nodeFullH + childY) / 2 - 2);
+      ctx.fillStyle = '#ef4444'; ctx.fillText('False', (x + rx) / 2, (y + nodeFullH + childY) / 2 - 2);
+    }
+
+    // Info box
+    if (isLeaf) {
+      const c = n.value >= 0 ? '#22c55e' : '#ef4444';
+      ctx.fillStyle = c + '33'; ctx.strokeStyle = c;
+    } else {
+      ctx.fillStyle = '#1e293b'; ctx.strokeStyle = accentColor;
+    }
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.roundRect(x - nodeW / 2, y, nodeW, infoH, 7); ctx.fill(); ctx.stroke();
+    ctx.textAlign = 'center';
+
+    // Sample IDs
+    const idStr = n.sampleIds ? formatSampleIds(n.sampleIds, 5) : `n=${n.sampleCount}`;
+    ctx.fillStyle = '#cbd5e1'; ctx.font = '8px ui-monospace, monospace';
+    ctx.fillText(idStr, x, y + 12);
+    // Class distribution
+    ctx.fillStyle = '#facc15'; ctx.font = '600 9px system-ui';
+    ctx.fillText(`[${n.positiveCount}+, ${neg}\u2212]`, x, y + 24);
+
+    if (isLeaf) {
+      const c = n.value >= 0 ? '#22c55e' : '#ef4444';
+      ctx.fillStyle = c; ctx.font = '700 10px system-ui';
+      ctx.fillText(`out: ${n.value >= 0 ? '+' : ''}${n.value.toFixed(3)}`, x, y + 40);
+      ctx.fillStyle = '#94a3b8'; ctx.font = '8px ui-monospace, monospace';
+      ctx.fillText(`predict: ${n.value >= 0 ? 'SICK' : 'HEALTHY'}`, x, y + 54);
+    } else {
+      ctx.fillStyle = '#f8fafc'; ctx.font = '700 10px system-ui';
+      ctx.fillText(n.splitLabel, x, y + 40);
+      ctx.fillStyle = '#94a3b8'; ctx.font = '8px ui-monospace, monospace';
+      ctx.fillText(`value: ${n.value >= 0 ? '+' : ''}${n.value.toFixed(3)}`, x, y + 54);
+    }
+
+    // Mini data table
+    if (n.samples && n.samples.length > 0) {
+      drawMiniTable(ctx, n, x, y + infoH + 4, tableW, catFeatures, 'Sick', { 0: 'NO', 1: 'YES' }, 6);
+    }
+
+    if (n.feature) { drawN(n.left, d + 1); drawN(n.right, d + 1); }
+  }
+  drawN(root, 0);
 }

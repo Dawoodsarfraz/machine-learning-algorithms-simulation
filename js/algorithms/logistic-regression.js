@@ -1,72 +1,61 @@
-/* ================= 3. LOGISTIC REGRESSION SIMULATOR ================= */
+/* ================= LOGISTIC REGRESSION SIMULATOR (Customer Churn) ================= */
 const logCanvas = document.getElementById('log-canvas');
 const logCtx = logCanvas.getContext('2d');
-const CLASS_COLORS = ['#38bdf8', '#fb7185'];
 let logPoints = [];
-let logWeights = [0, 0, 0, 0, 0];
+let logWeights = [0, 0, 0]; // w_charges, w_tenure, bias
 let logEpoch = 0;
 let logTimer = null;
 
+const CHURN_CHARGES_MIN = 20, CHURN_CHARGES_MAX = 100;
+const CHURN_TENURE_MIN = 1, CHURN_TENURE_MAX = 72;
+
 function initLogisticData() {
   stopLogistic();
-  logPoints = TENNIS_DATA.map(row => ({
-    temperature: (row.temperature - 17.7) / (29.4 - 17.7),
-    outlook: row.outlook === 'Sunny' ? 0 : row.outlook === 'Overcast' ? 0.5 : 1,
-    humidity: row.humidity === 'Normal' ? 0 : 1,
-    wind: row.wind === 'Weak' ? 0 : 1,
-    x: (row.temperature - 17.7) / (29.4 - 17.7),
-    y: row.humidity === 'Normal' ? 0.28 : 0.72,
-    label: row.tennis
+  const raw = generateChurnData();
+  logPoints = raw.map(row => ({
+    charges: (row.monthlyCharges - CHURN_CHARGES_MIN) / (CHURN_CHARGES_MAX - CHURN_CHARGES_MIN),
+    tenure: (row.tenure - CHURN_TENURE_MIN) / (CHURN_TENURE_MAX - CHURN_TENURE_MIN),
+    x: (row.monthlyCharges - CHURN_CHARGES_MIN) / (CHURN_CHARGES_MAX - CHURN_CHARGES_MIN),
+    y: (row.tenure - CHURN_TENURE_MIN) / (CHURN_TENURE_MAX - CHURN_TENURE_MIN),
+    label: row.churned
   }));
   resetLogistic();
 }
 
 function predictLogistic(x, y) {
-  const outlook = 0.5;
-  const wind = 0;
-  return sigmoid(
-    logWeights[0] * x +
-    logWeights[1] * outlook +
-    logWeights[2] * (y > 0.5 ? 1 : 0) +
-    logWeights[3] * wind +
-    logWeights[4]
-  );
+  return sigmoid(logWeights[0] * x + logWeights[1] * y + logWeights[2]);
 }
 
 function stepLogistic() {
   if (!logPoints.length) return;
-  const gradients = [0, 0, 0, 0, 0];
+  const gradients = [0, 0, 0];
   for (const p of logPoints) {
-    const features = [p.temperature, p.outlook, p.humidity, p.wind, 1];
-    const score = features.reduce((sum, value, i) => sum + logWeights[i] * value, 0);
+    const features = [p.charges, p.tenure, 1];
+    const score = features.reduce((sum, val, i) => sum + logWeights[i] * val, 0);
     const error = sigmoid(score) - p.label;
-    features.forEach((value, i) => gradients[i] += error * value);
+    features.forEach((val, i) => gradients[i] += error * val);
   }
   const rate = Number(document.getElementById('log-rate').value) / logPoints.length;
-  logWeights = logWeights.map((weight, i) => weight - rate * gradients[i]);
+  logWeights = logWeights.map((w, i) => w - rate * gradients[i]);
   logEpoch++;
   updateLogistic();
 }
 
 function updateLogistic() {
   const correct = logPoints.filter(p => {
-    const score = logWeights[0] * p.temperature +
-      logWeights[1] * p.outlook +
-      logWeights[2] * p.humidity +
-      logWeights[3] * p.wind +
-      logWeights[4];
+    const score = logWeights[0] * p.charges + logWeights[1] * p.tenure + logWeights[2];
     return Number(sigmoid(score) >= 0.5) === p.label;
   }).length;
   document.getElementById('log-epoch').textContent = logEpoch;
   document.getElementById('log-accuracy').textContent = `${Math.round(100 * correct / logPoints.length)}%`;
   document.getElementById('log-weights').textContent =
-    `Temp ${logWeights[0].toFixed(2)} · Outlook ${logWeights[1].toFixed(2)} · Humidity ${logWeights[2].toFixed(2)} · Wind ${logWeights[3].toFixed(2)} · b ${logWeights[4].toFixed(2)}`;
+    `Charges ${logWeights[0].toFixed(2)} · Tenure ${logWeights[1].toFixed(2)} · bias ${logWeights[2].toFixed(2)}`;
   drawLogistic();
 }
 
 function resetLogistic() {
   stopLogistic();
-  logWeights = [0, 0, 0, 0, 0];
+  logWeights = [0, 0, 0];
   logEpoch = 0;
   updateLogistic();
 }
@@ -88,14 +77,13 @@ function stopLogistic() {
 
 function drawLogistic() {
   const { width: w, height: h } = logCanvas;
+  logCtx.clearRect(0, 0, w, h);
   const cell = 8;
   for (let px = 0; px < w; px += cell) {
     for (let py = 0; py < h; py += cell) {
-      const probability = predictLogistic(px / w, 1 - py / h);
-      const red = Math.round(56 + probability * 195);
-      const green = Math.round(189 - probability * 77);
-      const blue = Math.round(248 - probability * 35);
-      logCtx.fillStyle = `rgba(${red}, ${green}, ${blue}, 0.24)`;
+      const prob = predictLogistic(px / w, 1 - py / h);
+      const label = prob >= 0.5 ? 1 : 0;
+      logCtx.fillStyle = `${CLASS_COLORS[label]}28`;
       logCtx.fillRect(px, py, cell, cell);
     }
   }
@@ -108,4 +96,25 @@ function drawLogistic() {
     logCtx.lineWidth = 1.2;
     logCtx.stroke();
   }
+
+  logCtx.fillStyle = CLASS_COLORS[0];
+  logCtx.fillRect(w - 120, 14, 10, 10);
+  logCtx.fillStyle = '#f8fafc';
+  logCtx.font = '600 11px system-ui';
+  logCtx.textAlign = 'left';
+  logCtx.fillText('Stayed', w - 106, 23);
+  logCtx.fillStyle = CLASS_COLORS[1];
+  logCtx.fillRect(w - 120, 30, 10, 10);
+  logCtx.fillStyle = '#f8fafc';
+  logCtx.fillText('Churned', w - 106, 39);
+
+  logCtx.fillStyle = '#94a3b8';
+  logCtx.font = '600 11px system-ui';
+  logCtx.textAlign = 'left';
+  logCtx.fillText('Monthly Charges ($) →', 10, h - 10);
+  logCtx.save();
+  logCtx.translate(14, h - 20);
+  logCtx.rotate(-Math.PI / 2);
+  logCtx.fillText('Tenure (months) →', 0, 0);
+  logCtx.restore();
 }

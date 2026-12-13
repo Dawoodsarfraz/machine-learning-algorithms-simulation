@@ -1,300 +1,315 @@
-const adaboostCanvas = document.getElementById('adaboost-canvas');
-const adaboostCtx = adaboostCanvas.getContext('2d');
+/* ================= ADABOOST SIMULATOR (Patient Diagnosis Dataset) ================= */
+/* Weighted multi-level decision trees, each round refocuses on misclassified samples */
 let adaStumps = [];
+let adaData = null;
+
+const ADA_FEATURES = [
+  ['temperature', 'numeric'], ['age', 'numeric'],
+  ['bloodPressure', 'categorical'], ['cough', 'categorical'],
+  ['fatigue', 'categorical'], ['headache', 'categorical']
+];
 
 function adaRows() {
-  return TENNIS_DATA.map(row => ({
+  if (!adaData) adaData = generatePatientData();
+  return adaData.map(row => ({
     temperature: row.temperature,
-    outlook: row.outlook,
-    humidity: row.humidity,
-    wind: row.wind,
-    y: row.tennis === 1 ? 1 : -1,
-    x: (row.temperature - 17.7) / (29.4 - 17.7),
-    plotY: row.humidity === 'Normal' ? 0.28 : 0.72
+    bloodPressure: row.bloodPressure,
+    cough: row.cough,
+    fatigue: row.fatigue,
+    headache: row.headache,
+    age: row.age,
+    y: row.sick === 1 ? 1 : -1
   }));
 }
 
-function adaMatches(row, stump) {
-  if (stump.type === 'numeric') return row[stump.feature] <= stump.threshold;
-  return stump.leftValues.has(row[stump.feature]);
-}
+/* Build weighted decision tree for AdaBoost */
+function buildAdaTree(rows, weights, indices, depth, maxDepth) {
+  const myWeights = indices.map(i => weights[i]);
+  const wSum = myWeights.reduce((a, b) => a + b, 0);
+  const wPos = indices.reduce((s, i) => s + (rows[i].y === 1 ? weights[i] : 0), 0);
+  const prediction = wPos >= wSum / 2 ? 1 : -1;
+  const posCount = indices.filter(i => rows[i].y === 1).length;
+  const node = { prediction, sampleCount: indices.length, depth, sampleIds: indices, samples: indices.map(i => rows[i]), positiveCount: posCount };
 
-function adaStumpPrediction(row, stump) {
-  return adaMatches(row, stump) ? stump.leftPrediction : stump.rightPrediction;
-}
+  if (depth >= maxDepth || indices.length < 4) return node;
 
-function bestAdaStump(rows, weights) {
-  const features = [
-    ['temperature', 'numeric'],
-    ['outlook', 'categorical'],
-    ['humidity', 'categorical'],
-    ['wind', 'categorical']
-  ];
-  let best = null;
+  let bestError = Infinity, bestSplit = null;
 
-  for (const [feature, type] of features) {
+  for (const [feature, type] of ADA_FEATURES) {
     if (type === 'numeric') {
-      const sorted = [...rows].sort((a, b) => a[feature] - b[feature]);
-      for (let i = 0; i < sorted.length - 1; i++) {
-        if (sorted[i][feature] === sorted[i + 1][feature]) continue;
-        const threshold = (sorted[i][feature] + sorted[i + 1][feature]) / 2;
-        for (const leftPrediction of [-1, 1]) {
-          const rightPrediction = -leftPrediction;
+      const sorted = indices.map(i => ({ i, val: rows[i][feature] })).sort((a, b) => a.val - b.val);
+      for (let k = 0; k < sorted.length - 1; k++) {
+        if (sorted[k].val === sorted[k + 1].val) continue;
+        const threshold = (sorted[k].val + sorted[k + 1].val) / 2;
+        const leftIdx = sorted.filter(s => s.val <= threshold).map(s => s.i);
+        const rightIdx = sorted.filter(s => s.val > threshold).map(s => s.i);
+        if (!leftIdx.length || !rightIdx.length) continue;
+        // Choose best prediction for each child
+        for (const lp of [-1, 1]) {
+          const rp = -lp;
           let error = 0;
-          rows.forEach((row, index) => {
-            const prediction = row[feature] <= threshold ? leftPrediction : rightPrediction;
-            if (prediction !== row.y) error += weights[index];
-          });
-          if (!best || error < best.error) {
-            best = { feature, type, threshold, leftPrediction, rightPrediction, error };
-          }
+          leftIdx.forEach(i => { if (rows[i].y !== lp) error += weights[i]; });
+          rightIdx.forEach(i => { if (rows[i].y !== rp) error += weights[i]; });
+          if (error < bestError)
+            bestSplit = { feature, type, threshold, leftIdx, rightIdx, leftPred: lp, rightPred: rp };
+          bestError = Math.min(bestError, error);
         }
       }
     } else {
-      const values = [...new Set(rows.map(row => row[feature]))];
+      const values = [...new Set(indices.map(i => rows[i][feature]))];
+      if (values.length < 2) continue;
       for (let mask = 1; mask < (1 << values.length) - 1; mask++) {
-        const leftValues = new Set(values.filter((_, index) => mask & (1 << index)));
-        for (const leftPrediction of [-1, 1]) {
-          const rightPrediction = -leftPrediction;
+        const leftValues = new Set(values.filter((_, j) => mask & (1 << j)));
+        const leftIdx = indices.filter(i => leftValues.has(rows[i][feature]));
+        const rightIdx = indices.filter(i => !leftValues.has(rows[i][feature]));
+        if (!leftIdx.length || !rightIdx.length) continue;
+        for (const lp of [-1, 1]) {
+          const rp = -lp;
           let error = 0;
-          rows.forEach((row, index) => {
-            const prediction = leftValues.has(row[feature]) ? leftPrediction : rightPrediction;
-            if (prediction !== row.y) error += weights[index];
-          });
-          if (!best || error < best.error) {
-            best = { feature, type, leftValues, leftPrediction, rightPrediction, error };
-          }
+          leftIdx.forEach(i => { if (rows[i].y !== lp) error += weights[i]; });
+          rightIdx.forEach(i => { if (rows[i].y !== rp) error += weights[i]; });
+          if (error < bestError)
+            bestSplit = { feature, type, leftValues, leftIdx, rightIdx, leftPred: lp, rightPred: rp };
+          bestError = Math.min(bestError, error);
         }
       }
     }
   }
-  return best;
+
+  if (!bestSplit) return node;
+  node.feature = bestSplit.feature;
+  node.type = bestSplit.type;
+  node.threshold = bestSplit.threshold;
+  node.leftValues = bestSplit.leftValues;
+  node.splitLabel = bestSplit.type === 'numeric'
+    ? `${featureLabel(bestSplit.feature)} \u2264 ${bestSplit.threshold.toFixed(1)}`
+    : `${featureLabel(bestSplit.feature)} \u2208 {${[...bestSplit.leftValues].join(', ')}}`;
+  node.left = buildAdaTree(rows, weights, bestSplit.leftIdx, depth + 1, maxDepth);
+  node.right = buildAdaTree(rows, weights, bestSplit.rightIdx, depth + 1, maxDepth);
+  return node;
+}
+
+function adaTreePredict(node, row) {
+  if (!node.feature) return node.prediction;
+  const goLeft = node.type === 'numeric'
+    ? row[node.feature] <= node.threshold
+    : node.leftValues.has(row[node.feature]);
+  return goLeft ? adaTreePredict(node.left, row) : adaTreePredict(node.right, row);
 }
 
 function trainAdaBoost() {
   const rounds = Number(document.getElementById('adaboost-round').value);
+  const treeDepth = Number(document.getElementById('adaboost-depth').value);
   const rows = adaRows();
   let weights = rows.map(() => 1 / rows.length);
   adaStumps = [];
 
   for (let round = 0; round < rounds; round++) {
-    const stump = bestAdaStump(rows, weights);
-    if (!stump) break;
-    stump.error = Math.max(stump.error, 1e-10);
-    if (stump.error >= 0.5) break;
-    stump.alpha = 0.5 * Math.log((1 - stump.error) / stump.error);
-    adaStumps.push(stump);
+    const indices = rows.map((_, i) => i);
+    const tree = buildAdaTree(rows, weights, indices, 0, treeDepth);
+
+    // Compute weighted error
+    let error = 0;
+    rows.forEach((row, i) => {
+      if (adaTreePredict(tree, row) !== row.y) error += weights[i];
+    });
+    error = Math.max(error, 1e-10);
+    if (error >= 0.5) break;
+
+    tree.alpha = 0.5 * Math.log((1 - error) / error);
+    tree.error = error;
+    adaStumps.push(tree);
 
     let weightSum = 0;
-    weights = weights.map((weight, index) => {
-      const prediction = adaStumpPrediction(rows[index], stump);
-      const nextWeight = weight * Math.exp(-stump.alpha * rows[index].y * prediction);
-      weightSum += nextWeight;
-      return nextWeight;
+    weights = weights.map((w, i) => {
+      const pred = adaTreePredict(tree, rows[i]);
+      const nw = w * Math.exp(-tree.alpha * rows[i].y * pred);
+      weightSum += nw;
+      return nw;
     });
-    weights = weights.map(weight => weight / weightSum);
+    weights = weights.map(w => w / weightSum);
   }
-  drawAdaBoost();
   updateAdaMetrics();
 }
 
 function adaScore(row) {
-  return adaStumps.reduce((score, stump) => score + stump.alpha * adaStumpPrediction(row, stump), 0);
+  return adaStumps.reduce((score, tree) => score + tree.alpha * adaTreePredict(tree, row), 0);
 }
 
 function updateAdaMetrics() {
   const rows = adaRows();
   const correct = rows.filter(row => (adaScore(row) >= 0 ? 1 : 0) === (row.y === 1 ? 1 : 0)).length;
-  document.getElementById('adaboost-accuracy').textContent =
-    `${Math.round(100 * correct / rows.length)}%`;
+  document.getElementById('adaboost-accuracy').textContent = `${Math.round(100 * correct / rows.length)}%`;
   document.getElementById('adaboost-learners').textContent = adaStumps.length;
-  document.getElementById('adaboost-rules').textContent = adaStumps.map((stump, index) => {
-    const split = stump.type === 'numeric'
-      ? `${stump.feature} <= ${stump.threshold.toFixed(1)}`
-      : `${stump.feature} in {${[...stump.leftValues].join(', ')}}`;
-    return `${index + 1}. ${split} · alpha=${stump.alpha.toFixed(3)}`;
+  document.getElementById('adaboost-rules').textContent = adaStumps.map((tree, i) => {
+    return `Tree ${i + 1}: ${tree.splitLabel || 'leaf'} \u00b7 alpha=${tree.alpha.toFixed(3)}`;
   }).join('\n');
   drawAdaStructure();
 }
 
-function resetAdaBoost() {
+function initAdaBoost() {
+  adaData = null;
   adaStumps = [];
-  drawAdaBoost();
+  trainAdaBoost();
+  renderDatasetTable('adaboost-dataset-table', adaData,
+    [{ key: 'temperature', label: 'Temp' }, { key: 'bloodPressure', label: 'BP' },
+     { key: 'cough', label: 'Cough' }, { key: 'fatigue', label: 'Fatigue' },
+     { key: 'headache', label: 'Headache' }, { key: 'age', label: 'Age' }],
+    'sick', { _header: 'Sick', 1: { text: 'YES', positive: true }, 0: { text: 'NO', positive: false } },
+    'Patient Diagnosis Dataset');
+}
+
+function resetAdaBoost() {
+  adaData = null;
+  adaStumps = [];
   drawAdaStructure();
   document.getElementById('adaboost-accuracy').textContent = '0%';
   document.getElementById('adaboost-learners').textContent = '0';
   document.getElementById('adaboost-rules').textContent = 'Press Train to build weighted weak learners.';
 }
 
-function drawAdaBoost() {
-  const w = adaboostCanvas.width;
-  const h = adaboostCanvas.height;
-  const cell = 8;
-  adaboostCtx.clearRect(0, 0, w, h);
+/* ---- Tree depth helpers (reuse catboost naming scheme internally) ---- */
+function adaNodeDepth(node) {
+  if (!node.feature) return 0;
+  return 1 + Math.max(adaNodeDepth(node.left), adaNodeDepth(node.right));
+}
+function adaNodeLeaves(node) {
+  if (!node.feature) return 1;
+  return adaNodeLeaves(node.left) + adaNodeLeaves(node.right);
+}
 
-  for (let px = 0; px < w; px += cell) {
-    for (let py = 0; py < h; py += cell) {
-      const row = {
-        temperature: 17.7 + (px / w) * (29.4 - 17.7),
-        outlook: 'Overcast',
-        humidity: py / h < 0.5 ? 'Normal' : 'High',
-        wind: 'Weak'
-      };
-      const score = adaScore(row);
-      const label = score >= 0 ? 1 : 0;
-      adaboostCtx.fillStyle = `${KNN_COLORS[label]}28`;
-      adaboostCtx.fillRect(px, py, cell, cell);
-    }
-  }
+function adaNodeHeight(node) {
+  const maxRows = 6;
+  const n = node.samples ? Math.min(node.samples.length, maxRows) : 0;
+  const tableH = n > 0 ? (18 + n * 15 + (node.samples.length > maxRows ? 15 : 0) + 4) : 0;
+  return 68 + tableH + 6;
+}
 
-  function adaSplitLabel(stump) {
-    if (stump.type === 'numeric') {
-      return `${stump.feature[0].toUpperCase()}${stump.feature.slice(1)} <= ${stump.threshold.toFixed(1)}`;
-    }
-    return `${stump.feature[0].toUpperCase()}${stump.feature.slice(1)} in {${[...stump.leftValues].join(', ')}}`;
-  }
-
-  function drawAdaStructure() {
-    const canvas = document.getElementById('adaboost-structure-canvas');
-    const ctx = canvas.getContext('2d');
-    const rowHeight = 108;
-    canvas.height = Math.max(360, adaStumps.length * rowHeight + 20);
-    const w = canvas.width;
-    const h = canvas.height;
-    ctx.clearRect(0, 0, w, h);
-
-    if (!adaStumps.length) {
-      ctx.fillStyle = '#94a3b8';
-      ctx.textAlign = 'center';
-      ctx.font = '600 14px system-ui';
-      ctx.fillText('AdaBoost will display one stump per trained round', w / 2, h / 2);
-      return;
-    }
-
-    adaStumps.forEach((stump, index) => {
-      const centerX = w / 2;
-      const rootY = 18 + index * rowHeight;
-      const leafY = rootY + 62;
-
-      ctx.beginPath();
-      ctx.moveTo(centerX, rootY + 48);
-      ctx.lineTo(centerX - 190, leafY);
-      ctx.moveTo(centerX, rootY + 48);
-      ctx.lineTo(centerX + 190, leafY);
-      ctx.strokeStyle = '#64748b';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      ctx.fillStyle = '#1e293b';
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.roundRect(centerX - 150, rootY, 300, 48, 8);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#f8fafc';
-      ctx.textAlign = 'center';
-      ctx.font = '700 12px system-ui';
-      ctx.fillText(`Round ${index + 1}: ${adaSplitLabel(stump)}`, centerX, rootY + 20);
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '11px ui-monospace, monospace';
-      ctx.fillText(`error=${stump.error.toFixed(3)}  alpha=${stump.alpha.toFixed(3)}`, centerX, rootY + 38);
-
-      const leftLabel = stump.leftPrediction === 1 ? 'YES' : 'NO';
-      const rightLabel = stump.rightPrediction === 1 ? 'YES' : 'NO';
-      for (const [x, label, color] of [
-        [centerX - 190, leftLabel, KNN_COLORS[leftLabel === 'YES' ? 1 : 0]],
-        [centerX + 190, rightLabel, KNN_COLORS[rightLabel === 'YES' ? 1 : 0]]
-      ]) {
-        ctx.fillStyle = color + 'cc';
-        ctx.strokeStyle = color;
-        ctx.beginPath();
-        ctx.roundRect(x - 54, leafY - 18, 108, 36, 8);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = '#f8fafc';
-        ctx.font = '700 12px system-ui';
-        ctx.fillText(`Play: ${label}`, x, leafY + 5);
-      }
-
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '600 11px system-ui';
-      ctx.fillText('IN group', (centerX - 95), rootY + 57);
-      ctx.fillText('NOT IN', (centerX + 95), rootY + 57);
-    });
-  }
-
-  for (const row of adaRows()) {
-    adaboostCtx.beginPath();
-    adaboostCtx.arc(row.x * w, (1 - row.plotY) * h, 6, 0, Math.PI * 2);
-    adaboostCtx.fillStyle = KNN_COLORS[row.y === 1 ? 1 : 0];
-    adaboostCtx.fill();
-    adaboostCtx.strokeStyle = '#090d16';
-    adaboostCtx.lineWidth = 1.2;
-    adaboostCtx.stroke();
-  }
+function adaMaxNodeH(node, d, level) {
+  if (d === level) return adaNodeHeight(node);
+  if (!node.feature) return 0;
+  return Math.max(adaMaxNodeH(node.left, d + 1, level), adaMaxNodeH(node.right, d + 1, level));
 }
 
 function drawAdaStructure() {
   const canvas = document.getElementById('adaboost-structure-canvas');
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
-  const rowHeight = 108;
-  canvas.height = Math.max(360, adaStumps.length * rowHeight + 20);
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-
   if (!adaStumps.length) {
-    ctx.fillStyle = '#94a3b8';
-    ctx.textAlign = 'center';
-    ctx.font = '600 14px system-ui';
-    ctx.fillText('AdaBoost will display one stump per trained round', canvas.width / 2, canvas.height / 2);
+    canvas.height = 360;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#94a3b8'; ctx.textAlign = 'center'; ctx.font = '600 14px system-ui';
+    ctx.fillText('AdaBoost will display weighted trees after training', canvas.width / 2, canvas.height / 2);
     return;
   }
 
-  adaStumps.forEach((stump, index) => {
-    const cx = canvas.width / 2;
-    const rootY = 18 + index * rowHeight;
-    const leafY = rootY + 62;
-    const split = stump.type === 'numeric'
-      ? `${stump.feature} <= ${stump.threshold.toFixed(1)}`
-      : `${stump.feature} in {${[...stump.leftValues].join(', ')}}`;
-
-    ctx.beginPath();
-    ctx.moveTo(cx, rootY + 48);
-    ctx.lineTo(cx - 190, leafY);
-    ctx.moveTo(cx, rootY + 48);
-    ctx.lineTo(cx + 190, leafY);
-    ctx.strokeStyle = '#64748b';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    ctx.fillStyle = '#1e293b';
-    ctx.strokeStyle = '#38bdf8';
-    ctx.beginPath();
-    ctx.roundRect(cx - 150, rootY, 300, 48, 8);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#f8fafc';
-    ctx.textAlign = 'center';
-    ctx.font = '700 12px system-ui';
-    ctx.fillText(`Round ${index + 1}: ${split}`, cx, rootY + 20);
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '11px ui-monospace, monospace';
-    ctx.fillText(`error=${stump.error.toFixed(3)}  alpha=${stump.alpha.toFixed(3)}`, cx, rootY + 38);
-
-    [[cx - 190, stump.leftPrediction, 'IN'], [cx + 190, stump.rightPrediction, 'NOT IN']].forEach(([x, prediction, branch]) => {
-      const label = prediction === 1 ? 'YES' : 'NO';
-      const color = KNN_COLORS[prediction === 1 ? 1 : 0];
-      ctx.fillStyle = color + 'cc';
-      ctx.strokeStyle = color;
-      ctx.beginPath();
-      ctx.roundRect(x - 54, leafY - 18, 108, 36, 8);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = '700 12px system-ui';
-      ctx.fillText(`${branch}: Play ${label}`, x, leafY + 5);
-    });
+  let totalHeight = 10;
+  const treeOffsets = [];
+  adaStumps.forEach((tree, t) => {
+    treeOffsets.push(totalHeight);
+    const depth = adaNodeDepth(tree);
+    let treeH = 24;
+    for (let d = 0; d <= depth; d++) {
+      treeH += adaMaxNodeH(tree, 0, d) + 30;
+    }
+    totalHeight += treeH + 20;
   });
+  canvas.height = Math.max(360, totalHeight);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  adaStumps.forEach((tree, t) => {
+    drawAdaBoostTree(ctx, tree, t, treeOffsets[t], canvas.width);
+  });
+}
+
+function drawAdaBoostTree(ctx, root, treeIndex, baseY, canvasWidth) {
+  const depth = adaNodeDepth(root);
+  const leaves = adaNodeLeaves(root);
+  const nodeW = 160, infoH = 68;
+  const usableWidth = canvasWidth - 40;
+  const tableW = Math.max(nodeW, 210);
+  const accentColor = '#38bdf8';
+  const adaFeatures = [['temperature', 'numeric', 'Temp'], ['age', 'numeric', 'Age'], ['bloodPressure', 'categorical', 'BP'], ['cough', 'categorical', 'Cough']];
+
+  // Calculate level Y offsets
+  const levelY = [0];
+  for (let d = 0; d <= depth; d++) {
+    const maxH = adaMaxNodeH(root, 0, d);
+    if (d < depth) levelY[d + 1] = levelY[d] + maxH + 30;
+  }
+
+  ctx.fillStyle = '#64748b'; ctx.font = '700 11px system-ui'; ctx.textAlign = 'left';
+  ctx.fillText(`AdaBoost Tree ${treeIndex + 1}  (depth=${depth}, leaves=${leaves}, alpha=${root.alpha.toFixed(3)}, err=${root.error.toFixed(3)})`, 20, baseY + 12);
+  const treeBaseY = baseY + 24;
+
+  const positions = new Map();
+  let leafIdx = 0;
+  function assignX(n) {
+    if (!n.feature) {
+      const x = leaves === 1 ? canvasWidth / 2 : 20 + ((leafIdx + 0.5) / leaves) * usableWidth;
+      positions.set(n, x); leafIdx++; return x;
+    }
+    const lx = assignX(n.left), rx = assignX(n.right);
+    positions.set(n, (lx + rx) / 2); return (lx + rx) / 2;
+  }
+  assignX(root);
+
+  function drawN(n, d) {
+    const x = positions.get(n), y = treeBaseY + levelY[d];
+    const isLeaf = !n.feature;
+    const neg = n.sampleCount - n.positiveCount;
+    const nodeFullH = adaNodeHeight(n);
+
+    if (n.feature) {
+      const lx = positions.get(n.left), rx = positions.get(n.right);
+      const childY = treeBaseY + levelY[d + 1];
+      ctx.beginPath(); ctx.moveTo(x, y + nodeFullH); ctx.lineTo(lx, childY);
+      ctx.moveTo(x, y + nodeFullH); ctx.lineTo(rx, childY);
+      ctx.strokeStyle = '#475569'; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.font = '600 9px system-ui'; ctx.textAlign = 'center';
+      ctx.fillStyle = '#22c55e'; ctx.fillText('True', (x + lx) / 2, (y + nodeFullH + childY) / 2 - 2);
+      ctx.fillStyle = '#ef4444'; ctx.fillText('False', (x + rx) / 2, (y + nodeFullH + childY) / 2 - 2);
+    }
+
+    // Info box
+    if (isLeaf) {
+      const c = n.prediction === 1 ? '#22c55e' : '#ef4444';
+      ctx.fillStyle = c + '33'; ctx.strokeStyle = c;
+    } else {
+      ctx.fillStyle = '#1e293b'; ctx.strokeStyle = accentColor;
+    }
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.roundRect(x - nodeW / 2, y, nodeW, infoH, 7); ctx.fill(); ctx.stroke();
+    ctx.textAlign = 'center';
+
+    // Sample IDs
+    const idStr = n.sampleIds ? formatSampleIds(n.sampleIds, 5) : `n=${n.sampleCount}`;
+    ctx.fillStyle = '#cbd5e1'; ctx.font = '8px ui-monospace, monospace';
+    ctx.fillText(idStr, x, y + 12);
+    // Class distribution
+    ctx.fillStyle = '#facc15'; ctx.font = '600 9px system-ui';
+    ctx.fillText(`[${n.positiveCount}+, ${neg}\u2212]`, x, y + 24);
+
+    if (isLeaf) {
+      const c = n.prediction === 1 ? '#22c55e' : '#ef4444';
+      ctx.fillStyle = c; ctx.font = '700 11px system-ui';
+      ctx.fillText(n.prediction === 1 ? 'SICK' : 'HEALTHY', x, y + 40);
+      ctx.fillStyle = '#94a3b8'; ctx.font = '8px ui-monospace, monospace';
+      ctx.fillText(`class: ${n.prediction === 1 ? '+1' : '-1'}`, x, y + 54);
+    } else {
+      ctx.fillStyle = '#f8fafc'; ctx.font = '700 10px system-ui';
+      ctx.fillText(n.splitLabel, x, y + 40);
+      ctx.fillStyle = '#94a3b8'; ctx.font = '8px ui-monospace, monospace';
+      ctx.fillText(`predict: ${n.prediction === 1 ? 'SICK' : 'HEALTHY'}`, x, y + 54);
+    }
+
+    // Mini data table
+    if (n.samples && n.samples.length > 0) {
+      drawMiniTable(ctx, n, x, y + infoH + 4, tableW, adaFeatures, 'Sick',
+        { 1: '+1', '-1': '-1', [1]: '+1', [-1]: '-1' }, 6);
+    }
+
+    if (n.feature) { drawN(n.left, d + 1); drawN(n.right, d + 1); }
+  }
+  drawN(root, 0);
 }

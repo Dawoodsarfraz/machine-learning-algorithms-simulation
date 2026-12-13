@@ -1,40 +1,59 @@
+/* ================= KNN SIMULATOR (Wine Quality Dataset) ================= */
 const knnCanvas = document.getElementById('knn-canvas');
 const knnCtx = knnCanvas.getContext('2d');
-const KNN_COLORS = ['#38bdf8', '#fb7185'];
+const KNN_COLORS = ['#38bdf8', '#fb7185', '#22c55e'];
+const QUALITY_NAMES = ['Low', 'Medium', 'High'];
+
+// Wine feature ranges
+const WINE_RANGES = {
+  acidity:  { min: 3.5, max: 10 },
+  sugar:    { min: 0.5, max: 9 },
+  alcohol:  { min: 8, max: 15 },
+  pH:       { min: 2.8, max: 4.0 },
+  sulfites: { min: 10, max: 80 }
+};
+
+// Fixed values for non-plotted features
+const WINE_ACIDITY_MEAN = 6.7;
+const WINE_PH_MEAN = 3.33;
+const WINE_SULFITES_MEAN = 36;
+
 let knnPoints = [];
 let knnQuery = null;
 let knnNeighbors = [];
+let knnQueryAlcohol = 11.0;
+let knnQuerySugar = 3.5;
 
-function knnOutlookValue(value) {
-  return { Sunny: 0, Overcast: 0.5, Rain: 1 }[value];
-}
-
-function knnFeatureRow(row) {
+function normalizeWineFeatures(row) {
   return {
-    temperature: (row.temperature - 17.7) / (29.4 - 17.7),
-    outlook: knnOutlookValue(row.outlook),
-    humidity: row.humidity === 'Normal' ? 0 : 1,
-    wind: row.wind === 'Weak' ? 0 : 1
+    acidity:  (row.acidity - WINE_RANGES.acidity.min) / (WINE_RANGES.acidity.max - WINE_RANGES.acidity.min),
+    sugar:    (row.sugar - WINE_RANGES.sugar.min) / (WINE_RANGES.sugar.max - WINE_RANGES.sugar.min),
+    alcohol:  (row.alcohol - WINE_RANGES.alcohol.min) / (WINE_RANGES.alcohol.max - WINE_RANGES.alcohol.min),
+    pH:       (row.pH - WINE_RANGES.pH.min) / (WINE_RANGES.pH.max - WINE_RANGES.pH.min),
+    sulfites: (row.sulfites - WINE_RANGES.sulfites.min) / (WINE_RANGES.sulfites.max - WINE_RANGES.sulfites.min)
   };
 }
 
 function initKNNData() {
-  knnPoints = TENNIS_DATA.map((row, index) => ({
-    ...row,
+  const raw = generateWineData();
+  knnPoints = raw.map((row, index) => ({
+    raw: { acidity: row.acidity, sugar: row.sugar, alcohol: row.alcohol, pH: row.pH, sulfites: row.sulfites },
+    quality: row.quality,
     index: index + 1,
-    features: knnFeatureRow(row)
+    features: normalizeWineFeatures(row)
   }));
   resetKNNQuery();
 }
 
 function knnDistance(a, b) {
   const metric = document.getElementById('knn-metric').value;
-  const dx = a.temperature - b.temperature;
-  const doo = a.outlook - b.outlook;
-  const dh = a.humidity - b.humidity;
-  const dw = a.wind - b.wind;
-  if (metric === 'manhattan') return Math.abs(dx) + Math.abs(doo) + Math.abs(dh) + Math.abs(dw);
-  return Math.hypot(dx, doo, dh, dw);
+  const da = a.acidity - b.acidity;
+  const ds = a.sugar - b.sugar;
+  const dal = a.alcohol - b.alcohol;
+  const dp = a.pH - b.pH;
+  const dsf = a.sulfites - b.sulfites;
+  if (metric === 'manhattan') return Math.abs(da) + Math.abs(ds) + Math.abs(dal) + Math.abs(dp) + Math.abs(dsf);
+  return Math.sqrt(da * da + ds * ds + dal * dal + dp * dp + dsf * dsf);
 }
 
 function predictKNN(queryFeatures, excludedIndex = -1) {
@@ -45,22 +64,22 @@ function predictKNN(queryFeatures, excludedIndex = -1) {
     .sort((a, b) => a.distance - b.distance)
     .slice(0, k);
 
-  const votes = [0, 0];
-  knnNeighbors.forEach(neighbor => votes[neighbor.point.tennis]++);
-  return {
-    prediction: votes[1] >= votes[0] ? 1 : 0,
-    votes,
-    neighbors: knnNeighbors
-  };
+  const votes = [0, 0, 0];
+  knnNeighbors.forEach(neighbor => votes[neighbor.point.quality]++);
+  let prediction = 0;
+  if (votes[1] > votes[prediction]) prediction = 1;
+  if (votes[2] > votes[prediction]) prediction = 2;
+  return { prediction, votes, neighbors: knnNeighbors };
 }
 
 function getCurrentQuery() {
-  return {
-    temperature: (Number(document.getElementById('knn-query-temp').value) - 17.7) / (29.4 - 17.7),
-    outlook: knnOutlookValue(document.getElementById('knn-query-outlook').value),
-    humidity: document.getElementById('knn-query-humidity').value === 'Normal' ? 0 : 1,
-    wind: document.getElementById('knn-query-wind').value === 'Weak' ? 0 : 1
-  };
+  return normalizeWineFeatures({
+    acidity: WINE_ACIDITY_MEAN,
+    sugar: knnQuerySugar,
+    alcohol: knnQueryAlcohol,
+    pH: WINE_PH_MEAN,
+    sulfites: WINE_SULFITES_MEAN
+  });
 }
 
 function updateKNNQuery() {
@@ -68,23 +87,20 @@ function updateKNNQuery() {
   knnQuery = getCurrentQuery();
   const result = predictKNN(knnQuery);
   document.getElementById('knn-prediction').textContent =
-    `Play Tennis: ${result.prediction === 1 ? 'YES' : 'NO'}`;
+    `Quality: ${QUALITY_NAMES[result.prediction]}`;
   document.getElementById('knn-votes').textContent =
-    `NO ${result.votes[0]} · YES ${result.votes[1]} of ${result.neighbors.length}`;
+    `Low ${result.votes[0]} \u00b7 Medium ${result.votes[1]} \u00b7 High ${result.votes[2]} of ${result.neighbors.length}`;
   document.getElementById('knn-neighbors').textContent =
     result.neighbors.map((neighbor, rank) => {
-      const point = neighbor.point;
-      return `${rank + 1}. Row ${point.index}: ${point.outlook}, ${point.temperature}°C, ${point.humidity}, ${point.wind} → ${point.tennis === 1 ? 'YES' : 'NO'} (${neighbor.distance.toFixed(3)})`;
+      const p = neighbor.point;
+      return `${rank + 1}. #${p.index}: Acid=${p.raw.acidity.toFixed(1)} Sugar=${p.raw.sugar.toFixed(1)} Alc=${p.raw.alcohol.toFixed(1)} pH=${p.raw.pH.toFixed(2)} Sulf=${p.raw.sulfites.toFixed(0)} \u2192 ${QUALITY_NAMES[p.quality]} (d=${neighbor.distance.toFixed(3)})`;
     }).join('\n');
   drawKNN();
 }
 
 function resetKNNQuery() {
-  document.getElementById('knn-query-temp').value = '23';
-  document.getElementById('knn-query-temp-val').textContent = '23.0°C';
-  document.getElementById('knn-query-outlook').value = 'Overcast';
-  document.getElementById('knn-query-humidity').value = 'High';
-  document.getElementById('knn-query-wind').value = 'Weak';
+  knnQueryAlcohol = 11.0;
+  knnQuerySugar = 3.5;
   knnQuery = getCurrentQuery();
   updateKNNQuery();
 }
@@ -94,7 +110,7 @@ function leaveOneOutAccuracy() {
   let correct = 0;
   knnPoints.forEach(point => {
     const result = predictKNN(point.features, point.index);
-    if (result.prediction === point.tennis) correct++;
+    if (result.prediction === point.quality) correct++;
   });
   return Math.round(100 * correct / knnPoints.length);
 }
@@ -105,46 +121,45 @@ function drawKNN() {
   const cell = 8;
   knnCtx.clearRect(0, 0, w, h);
 
+  const acidityNorm = (WINE_ACIDITY_MEAN - WINE_RANGES.acidity.min) / (WINE_RANGES.acidity.max - WINE_RANGES.acidity.min);
+  const pHNorm = (WINE_PH_MEAN - WINE_RANGES.pH.min) / (WINE_RANGES.pH.max - WINE_RANGES.pH.min);
+  const sulfitesNorm = (WINE_SULFITES_MEAN - WINE_RANGES.sulfites.min) / (WINE_RANGES.sulfites.max - WINE_RANGES.sulfites.min);
+
+  // X = alcohol, Y = sugar
   for (let px = 0; px < w; px += cell) {
     for (let py = 0; py < h; py += cell) {
-      const temperature = (px / w);
-      const humidity = 1 - py / h;
-      const query = getCurrentQuery();
-      query.temperature = temperature;
-      query.humidity = humidity > 0.5 ? 1 : 0;
-      const result = predictKNN(query);
+      const alcoholNorm = px / w;
+      const sugarNorm = 1 - py / h;
+      const heatQuery = { acidity: acidityNorm, sugar: sugarNorm, alcohol: alcoholNorm, pH: pHNorm, sulfites: sulfitesNorm };
+      const result = predictKNN(heatQuery);
       knnCtx.fillStyle = `${KNN_COLORS[result.prediction]}28`;
       knnCtx.fillRect(px, py, cell, cell);
     }
   }
 
   knnPoints.forEach(point => {
-    const px = point.features.temperature * w;
-    const py = (1 - point.features.humidity) * h;
+    const px = point.features.alcohol * w;
+    const py = (1 - point.features.sugar) * h;
     knnCtx.beginPath();
     knnCtx.arc(px, py, 7, 0, Math.PI * 2);
-    knnCtx.fillStyle = KNN_COLORS[point.tennis];
+    knnCtx.fillStyle = KNN_COLORS[point.quality];
     knnCtx.fill();
     knnCtx.strokeStyle = '#090d16';
     knnCtx.lineWidth = 1.5;
     knnCtx.stroke();
-    knnCtx.fillStyle = '#f8fafc';
-    knnCtx.font = '700 9px system-ui';
-    knnCtx.textAlign = 'center';
-    knnCtx.fillText(point.index, px, py + 3);
   });
 
   if (knnQuery) {
-    const px = knnQuery.temperature * w;
-    const py = (1 - knnQuery.humidity) * h;
+    const px = knnQuery.alcohol * w;
+    const py = (1 - knnQuery.sugar) * h;
     predictKNN(knnQuery);
     knnNeighbors.forEach(neighbor => {
-      const nx = neighbor.point.features.temperature * w;
-      const ny = (1 - neighbor.point.features.humidity) * h;
+      const nx = neighbor.point.features.alcohol * w;
+      const ny = (1 - neighbor.point.features.sugar) * h;
       knnCtx.beginPath();
       knnCtx.moveTo(px, py);
       knnCtx.lineTo(nx, ny);
-      knnCtx.strokeStyle = `${KNN_COLORS[neighbor.point.tennis]}aa`;
+      knnCtx.strokeStyle = `${KNN_COLORS[neighbor.point.quality]}aa`;
       knnCtx.lineWidth = 1.5;
       knnCtx.stroke();
       knnCtx.beginPath();
@@ -163,15 +178,29 @@ function drawKNN() {
     knnCtx.stroke();
   }
 
+  // Axis labels
   knnCtx.fillStyle = '#94a3b8';
   knnCtx.font = '600 11px system-ui';
   knnCtx.textAlign = 'left';
-  knnCtx.fillText('17.7°C', 10, h - 12);
+  knnCtx.fillText('Alcohol 8%', 10, h - 12);
   knnCtx.textAlign = 'right';
-  knnCtx.fillText('29.4°C', w - 10, h - 12);
+  knnCtx.fillText('Alcohol 15%', w - 10, h - 12);
   knnCtx.textAlign = 'left';
-  knnCtx.fillText('Humidity: High', 10, 18);
-  knnCtx.fillText('Humidity: Normal', 10, h - 30);
+  knnCtx.fillText('Sugar 9', 10, 18);
+  knnCtx.fillText('Sugar 0.5', 10, h - 30);
+
+  // Legend
+  knnCtx.textAlign = 'right';
+  for (let i = 0; i < 3; i++) {
+    const lx = w - 10;
+    const ly = 18 + i * 18;
+    knnCtx.fillStyle = KNN_COLORS[i];
+    knnCtx.beginPath();
+    knnCtx.arc(lx - 55, ly - 4, 5, 0, Math.PI * 2);
+    knnCtx.fill();
+    knnCtx.fillStyle = '#94a3b8';
+    knnCtx.fillText(QUALITY_NAMES[i], lx, ly);
+  }
 
   document.getElementById('knn-accuracy').textContent = `${leaveOneOutAccuracy()}%`;
   document.getElementById('knn-count').textContent = knnPoints.length;
@@ -181,10 +210,7 @@ knnCanvas.addEventListener('click', event => {
   const rect = knnCanvas.getBoundingClientRect();
   const px = (event.clientX - rect.left) / rect.width;
   const py = (event.clientY - rect.top) / rect.height;
-  const temperature = 17.7 + px * (29.4 - 17.7);
-  const humidity = py < 0.5 ? 'High' : 'Normal';
-  document.getElementById('knn-query-temp').value = temperature.toFixed(1);
-  document.getElementById('knn-query-temp-val').textContent = `${temperature.toFixed(1)}°C`;
-  document.getElementById('knn-query-humidity').value = humidity;
+  knnQueryAlcohol = WINE_RANGES.alcohol.min + px * (WINE_RANGES.alcohol.max - WINE_RANGES.alcohol.min);
+  knnQuerySugar = WINE_RANGES.sugar.min + (1 - py) * (WINE_RANGES.sugar.max - WINE_RANGES.sugar.min);
   updateKNNQuery();
 });

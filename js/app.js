@@ -15,8 +15,9 @@ function switchMode(mode, btn) {
 // Initialize all simulator datasets after every algorithm module has loaded.
 initKMeansData();
 initKNNData();
-resetAdaBoost();
-resetCatBoost();
+initAdaBoost();
+initCatBoost();
+initXGBoost();
 initLinearData();
 initLogisticData();
 initTreeData();
