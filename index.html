@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Interactive Data Science Simulator</title>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+
+  <header>
+    <h1> Interactive Machine Learning Algorithm Simulator</h1>
+    <div class="tabs">
+      <button class="tab-btn active" onclick="switchMode('kmeans', this)">K-Means</button>
+      <button class="tab-btn" onclick="switchMode('knn', this)">KNN</button>
+      <button class="tab-btn" onclick="switchMode('adaboost', this)">AdaBoost</button>
+      <button class="tab-btn" onclick="switchMode('catboost', this)">CatBoost</button>
+      <button class="tab-btn" onclick="switchMode('xgboost', this)">XGBoost</button>
+      <button class="tab-btn" onclick="switchMode('linear', this)">Linear Regression</button>
+      <button class="tab-btn" onclick="switchMode('logistic', this)">Logistic Regression</button>
+      <button class="tab-btn" onclick="switchMode('tree', this)">Decision Tree</button>
+      <button class="tab-btn" onclick="switchMode('svm', this)">SVM</button>
+      <button class="tab-btn" onclick="switchMode('bayes', this)">Naive Bayes</button>
+      <button class="tab-btn" onclick="switchMode('forest', this)">Random Forest</button>
+      <button class="tab-btn" onclick="switchMode('nn', this)">Neural Network</button>
+      <button class="tab-btn" onclick="switchMode('dbscan', this)">DBSCAN</button>
+      <button class="tab-btn" onclick="switchMode('pca', this)">PCA</button>
+      <button class="tab-btn" onclick="switchMode('gd', this)">Gradient Descent</button>
+    </div>
+  </header>
+
+  <!-- K-MEANS WORKSPACE -->
+  <main id="kmeans-view" class="workspace">
+    <aside class="controls">
+      <div class="control-group">
+        <label>Dataset Distribution</label>
+        <select id="km-dataset" onchange="initKMeansData()">
+          <option value="blobs">Gaussian Blobs (Ideal)</option>
+          <option value="moons">Two Interleaving Moons</option>
+          <option value="rings">Concentric Rings (Non-convex)</option>
+          <option value="uniform">Uniform Random</option>
+        </select>
+      </div>
+      <div class="control-group">
+        <label>Clusters (K) <span id="km-k-val">3</span></label>
+        <input type="range" id="km-k" min="2" max="8" value="3" oninput="document.getElementById('km-k-val').textContent=this.value; resetCentroids();">
+      </div>
+      <div class="control-group">
+        <label>Initialization Method</label>
+        <select id="km-init" onchange="resetCentroids()">
+          <option value="kmeans++">K-Means++ (Smart Spread)</option>
+          <option value="random">Forgy (Random Points)</option>
+        </select>
+      </div>
+      <div class="control-group">
+        <label>Distance Metric</label>
+        <select id="km-metric" onchange="assignClusters(); drawKMeans();">
+          <option value="euclidean">Euclidean (L2)</option>
+          <option value="manhattan">Manhattan (L1)</option>
+        </select>
+      </div>
+      <div class="btn-row">
+        <button class="action" onclick="stepKMeans()">Step (1 Iter)</button>
+        <button class="action" id="km-run-btn" onclick="toggleRunKMeans()">Auto Run</button>
+      </div>
+      <div class="btn-row">
+        <button class="action secondary" onclick="resetCentroids()">Re-init Centroids</button>
+        <button class="action secondary" onclick="initKMeansData()">New Dataset</button>
+      </div>
+      <div class="metrics">
+        <div class="metric-box"><div class="m-label">Iteration</div><div class="m-val" id="km-iter">0</div></div>
+        <div class="metric-box"><div class="m-label">Inertia (WCSS)</div><div class="m-val" id="km-inertia">0.00</div></div>
+        <div class="metric-box" style="grid-column: span 2;"><div class="m-label">Status</div><div class="m-val" id="km-status" style="font-size: 0.95rem; color: var(--success);">Ready</div></div>
+      </div>
+    </aside>
+    <section class="canvas-card">
+      <canvas id="km-canvas" width="760" height="570"></canvas>
+      <div class="hint">Click anywhere on the plot to add custom data points. Shaded regions show Voronoi cluster boundaries.</div>
+    </section>
+  </main>
+
+  <!-- KNN WORKSPACE -->
+  <main id="knn-view" class="workspace hidden">
+    <aside class="controls">
+      <div class="control-group">
+        <label>Dataset</label>
+        <select disabled><option>Wine Quality (150 Synthetic)</option></select>
+      </div>
+      <div class="control-group">
+        <label>Neighbors (K) <span id="knn-k-val">5</span></label>
+        <input type="range" id="knn-k" min="1" max="15" value="5" oninput="document.getElementById('knn-k-val').textContent=this.value; updateKNNQuery()">
+      </div>
+      <div class="control-group">
+        <label>Distance Metric</label>
+        <select id="knn-metric" onchange="updateKNNQuery()">
+          <option value="euclidean">Euclidean (L2)</option>
+          <option value="manhattan">Manhattan (L1)</option>
+        </select>
+      </div>
+      <div class="btn-row">
+        <button class="action" onclick="updateKNNQuery()">Predict</button>
+        <button class="action secondary" onclick="resetKNNQuery()">Reset Query</button>
+      </div>
+      <div class="metrics">
+        <div class="metric-box"><div class="m-label">Leave-One-Out Accuracy</div><div class="m-val" id="knn-accuracy">0%</div></div>
+        <div class="metric-box"><div class="m-label">Training Samples</div><div class="m-val" id="knn-count">0</div></div>
+        <div class="metric-box" style="grid-column: span 2;"><div class="m-label">Query Prediction</div><div class="m-val" id="knn-prediction" style="font-size: 0.95rem;">Click the canvas to query</div></div>
+        <div class="metric-box" style="grid-column: span 2;"><div class="m-label">Vote Breakdown</div><div class="m-val" id="knn-votes" style="font-size: 0.95rem;">No query</div></div>
+      </div>
+    </aside>
+    <section class="canvas-card">
+      <canvas id="knn-canvas" width="760" height="570"></canvas>
+      <div class="hint">Alcohol (X) vs Sugar (Y). Click to query. All 5 features (acidity, sugar, alcohol, pH, sulfites) are used for distance.</div>
+      <pre class="rules" id="knn-neighbors" aria-label="Nearest wine records"></pre>
+    </section>
+  </main>
+
+  <!-- ADABOOST WORKSPACE -->
+  <main id="adaboost-view" class="workspace hidden">
+    <aside class="controls">
+      <div class="control-group"><label>Dataset</label><select disabled><option>Patient Diagnosis (24 Synthetic)</option></select></div>
+      <div class="control-group">
+        <label>AdaBoost Rounds <span id="adaboost-round-val">5</span></label>
+        <input type="range" id="adaboost-round" min="1" max="10" value="5" oninput="document.getElementById('adaboost-round-val').textContent=this.value; trainAdaBoost()">
+      </div>
+      <div class="control-group">
+        <label>Tree Depth <span id="adaboost-depth-val">3</span></label>
+        <input type="range" id="adaboost-depth" min="1" max="4" value="3" oninput="document.getElementById('adaboost-depth-val').textContent=this.value; trainAdaBoost()">
+      </div>
+      <div class="btn-row">
+        <button class="action" onclick="trainAdaBoost()">Train</button>
+        <button class="action secondary" onclick="resetAdaBoost()">Reset</button>
+      </div>
+      <div class="btn-row">
+        <button class="action secondary" onclick="initAdaBoost()">New Data</button>
+      </div>
+      <div class="metrics">
+        <div class="metric-box"><div class="m-label">Training Accuracy</div><div class="m-val" id="adaboost-accuracy">0%</div></div>
+        <div class="metric-box"><div class="m-label">Weak Learners</div><div class="m-val" id="adaboost-learners">0</div></div>
+        <div class="metric-box" style="grid-column: span 2;"><div class="m-label">How It Works</div><div class="m-val" style="font-size:0.72rem;">Adds weighted decision stumps; later stumps focus on misclassified rows.</div></div>
+      </div>
+    </aside>
+    <section class="canvas-card">
+      <div class="hint">AdaBoost combines many weak decision stumps using weighted majority voting.</div>
+      <div id="adaboost-dataset-table" class="dataset-table-wrap"></div>
+      <canvas id="adaboost-structure-canvas" class="boosting-structure" width="760" height="360"></canvas>
+      <div class="hint">Each stump is shown separately; the final model combines all with alpha weights.</div>
+      <pre class="rules" id="adaboost-rules"></pre>
+    </section>
+  </main>
+
+  <!-- CATBOOST WORKSPACE -->
+  <main id="catboost-view" class="workspace hidden">
+    <aside class="controls">
+      <div class="control-group"><label>Dataset</label><select disabled><option>Patient Diagnosis (24 Synthetic)</option></select></div>
+      <div class="control-group">
+        <label>Boosting Rounds <span id="catboost-round-val">20</span></label>
+        <input type="range" id="catboost-round" min="1" max="30" value="20" oninput="document.getElementById('catboost-round-val').textContent=this.value; trainCatBoost()">
+      </div>
+      <div class="control-group">
+        <label>Learning Rate <span id="catboost-lr-val">0.20</span></label>
+        <input type="range" id="catboost-lr" min="0.05" max="0.5" step="0.05" value="0.20" oninput="document.getElementById('catboost-lr-val').textContent=Number(this.value).toFixed(2); trainCatBoost()">
+      </div>
+      <div class="control-group">
+        <label>Tree Depth <span id="catboost-depth-val">3</span></label>
+        <input type="range" id="catboost-depth" min="1" max="4" value="3" oninput="document.getElementById('catboost-depth-val').textContent=this.value; trainCatBoost()">
+      </div>
+      <div class="btn-row">
+        <button class="action" onclick="trainCatBoost()">Train</button>
+        <button class="action secondary" onclick="resetCatBoost()">Reset</button>
+      </div>
+      <div class="btn-row">
+        <button class="action secondary" onclick="initCatBoost()">New Data</button>
+      </div>
+      <div class="metrics">
+        <div class="metric-box"><div class="m-label">Training Accuracy</div><div class="m-val" id="catboost-accuracy">0%</div></div>
+        <div class="metric-box"><div class="m-label">Trees</div><div class="m-val" id="catboost-trees">0</div></div>
+      </div>
+    </aside>
+    <section class="canvas-card">
+      <div class="hint">CatBoost-style residual boosting: each round adds a small tree that learns remaining errors.</div>
+      <div id="catboost-dataset-table" class="dataset-table-wrap"></div>
+      <canvas id="catboost-structure-canvas" class="boosting-structure" width="760" height="360"></canvas>
+      <pre class="rules" id="catboost-rules"></pre>
+    </section>
+  </main>
+
+  <!-- XGBOOST WORKSPACE -->
+  <main id="xgboost-view" class="workspace hidden">
+    <aside class="controls">
+      <div class="control-group"><label>Dataset</label><select disabled><option>Fraud Detection (40 Synthetic)</option></select></div>
+      <div class="control-group">
+        <label>Boosting Rounds <span id="xgb-round-val">15</span></label>
+        <input type="range" id="xgb-round" min="1" max="30" value="15" oninput="document.getElementById('xgb-round-val').textContent=this.value; trainXGBoost()">
+      </div>
+      <div class="control-group">
+        <label>Learning Rate (eta) <span id="xgb-lr-val">0.30</span></label>
+        <input type="range" id="xgb-lr" min="0.05" max="1.0" step="0.05" value="0.30" oninput="document.getElementById('xgb-lr-val').textContent=Number(this.value).toFixed(2); trainXGBoost()">
+      </div>
+      <div class="control-group">
+        <label>L2 Regularization (&lambda;) <span id="xgb-lambda-val">1.00</span></label>
+        <input type="range" id="xgb-lambda" min="0" max="10" step="0.5" value="1.00" oninput="document.getElementById('xgb-lambda-val').textContent=Number(this.value).toFixed(2); trainXGBoost()">
+      </div>
+      <div class="control-group">
+        <label>Tree Depth <span id="xgb-depth-val">3</span></label>
+        <input type="range" id="xgb-depth" min="1" max="4" value="3" oninput="document.getElementById('xgb-depth-val').textContent=this.value; trainXGBoost()">
+      </div>
+      <div class="btn-row">
+        <button class="action" onclick="trainXGBoost()">Train</button>
+        <button class="action secondary" onclick="resetXGBoost()">Reset</button>
+      </div>
+      <div class="btn-row">
+        <button class="action secondary" onclick="initXGBoost()">New Data</button>
+      </div>
+      <div class="metrics">
+        <div class="metric-box"><div class="m-label">Training Accuracy</div><div class="m-val" id="xgb-accuracy">0%</div></div>
+        <div class="metric-box"><div class="m-label">Trees</div><div class="m-val" id="xgb-trees">0</div></div>
+        <div class="metric-box" style="grid-column: span 2;"><div class="m-label">How It Works</div><div class="m-val" style="font-size:0.72rem;">Gradient boosted trees with L2 regularization; each round fits gradients &amp; hessians of log loss.</div></div>
+      </div>
+    </aside>
+    <section class="canvas-card">
+      <div class="hint">XGBoost builds regularized gradient boosted stumps. Adjust rounds, learning rate, and lambda to control overfitting.</div>
+      <div id="xgb-dataset-table" class="dataset-table-wrap"></div>
+      <canvas id="xgb-structure-canvas" class="boosting-structure" width="760" height="360"></canvas>
+      <pre class="rules" id="xgb-rules"></pre>
+    </section>
+  </main>
+
+  <!-- LINEAR REGRESSION WORKSPACE -->
+  <main id="linear-view" class="workspace hidden">
+    <aside class="controls">
+      <div class="control-group">
+        <label>Dataset</label>
+        <select disabled><option>Salary (80 Synthetic, Experience vs Salary)</option></select>
+      </div>
+      <div class="control-group">
+        <label>Learning Rate <span id="lr-rate-val">0.08</span></label>
+        <input type="range" id="lr-rate" min="0.01" max="0.3" step="0.01" value="0.08" oninput="document.getElementById('lr-rate-val').textContent=this.value">
+      </div>
+      <div class="btn-row">
+        <button class="action" onclick="stepLinear()">Step (1 Epoch)</button>
+        <button class="action" id="lr-run-btn" onclick="toggleLinear()">Train</button>
+      </div>
+      <div class="btn-row">
+        <button class="action secondary" onclick="resetLinear()">Reset Fit</button>
+        <button class="action secondary" onclick="initLinearData()">New Data</button>
+      </div>
+      <div class="metrics">
+        <div class="metric-box"><div class="m-label">Epoch</div><div class="m-val" id="lr-epoch">0</div></div>
+        <div class="metric-box"><div class="m-label">Mean Squared Error</div><div class="m-val" id="lr-mse">0.0000</div></div>
+        <div class="metric-box" style="grid-column: span 2;"><div class="m-label">Model</div><div class="m-val" id="lr-model" style="font-size: 0.85rem;">salary = 0 x years + 0</div></div>
+      </div>
+    </aside>
+    <section class="canvas-card">
+      <canvas id="lr-canvas" width="760" height="570"></canvas>
+      <div class="hint">Salary data: Years Experience (X) vs Salary (Y). Click to add a training point.</div>
+    </section>
+  </main>
+
+  <!-- LOGISTIC REGRESSION WORKSPACE -->
+  <main id="logistic-view" class="workspace hidden">
+    <aside class="controls">
+      <div class="control-group">
+        <label>Dataset</label>
+        <select disabled><option>Customer Churn (120 Synthetic)</option></select>
+      </div>
+      <div class="control-group">
+        <label>Learning Rate <span id="log-rate-val">1.00</span></label>
+        <input type="range" id="log-rate" min="0.1" max="3" step="0.1" value="1" oninput="document.getElementById('log-rate-val').textContent=Number(this.value).toFixed(2)">
+      </div>
+      <div class="btn-row">
+        <button class="action" onclick="stepLogistic()">Step (1 Epoch)</button>
+        <button class="action" id="log-run-btn" onclick="toggleLogistic()">Train</button>
+      </div>
+      <div class="btn-row">
+        <button class="action secondary" onclick="resetLogistic()">Reset Model</button>
+        <button class="action secondary" onclick="initLogisticData()">New Data</button>
+      </div>
+      <div class="metrics">
+        <div class="metric-box"><div class="m-label">Epoch</div><div class="m-val" id="log-epoch">0</div></div>
+        <div class="metric-box"><div class="m-label">Accuracy</div><div class="m-val" id="log-accuracy">0%</div></div>
+        <div class="metric-box" style="grid-column: span 2;"><div class="m-label">Learned Weights</div><div class="m-val" id="log-weights" style="font-size: 0.78rem;">Charges 0 · Tenure 0 · bias 0</div></div>
+      </div>
+    </aside>
+    <section class="canvas-card">
+      <canvas id="log-canvas" width="760" height="570"></canvas>
+      <div class="hint">Customer Churn: Monthly Charges (X) vs Tenure (Y). Binary: Stayed vs Churned.</div>
+    </section>
+  </main>
+
+  <!-- DECISION TREE WORKSPACE -->
+  <main id="tree-view" class="workspace hidden">
+    <aside class="controls">
+      <div class="control-group">
+        <label>Dataset</label>
+        <select disabled><option>Loan Approval (30 Synthetic)</option></select>
+      </div>
+      <div class="control-group">
+        <label>Maximum Tree Depth <span id="tree-depth-val">3</span></label>
+        <input type="range" id="tree-depth" min="1" max="6" value="3" oninput="document.getElementById('tree-depth-val').textContent=this.value; buildTree()">
+      </div>
+      <div class="btn-row">
+        <button class="action" onclick="buildTree()">Build Tree</button>
+        <button class="action secondary" onclick="initTreeData()">New Data</button>
+      </div>
+      <div class="metrics">
+        <div class="metric-box"><div class="m-label">Tree Depth</div><div class="m-val" id="tree-result-depth">0</div></div>
+        <div class="metric-box"><div class="m-label">Leaf Nodes</div><div class="m-val" id="tree-leaves">0</div></div>
+        <div class="metric-box" style="grid-column: span 2;"><div class="m-label">Training Accuracy</div><div class="m-val" id="tree-accuracy">0%</div></div>
+      </div>
+    </aside>
+    <section class="canvas-card">
+      <div class="hint">Loan Approval: Splits on Income, Employment, Credit History, Loan Amount, Age using Gini impurity.</div>
+      <div id="tree-dataset-table" class="dataset-table-wrap"></div>
+      <canvas id="tree-structure-canvas" class="tree-structure" width="760" height="360"></canvas>
+      <pre class="rules" id="tree-rules"></pre>
+    </section>
+  </main>
+
+  <!-- SVM WORKSPACE -->
+  <main id="svm-view" class="workspace hidden">
+    <aside class="controls">
+      <div class="control-group">
+        <label>Dataset</label>
+        <select disabled><option>Credit Risk (100 Synthetic)</option></select>
+      </div>
+      <div class="control-group">
+        <label>Number of Classes <span id="svm-classes-val">2</span></label>
+        <input type="range" id="svm-classes" min="2" max="4" value="2" oninput="document.getElementById('svm-classes-val').textContent=this.value; initSVMData()">
+      </div>
+      <div class="control-group">
+        <label>Regularization (C) <span id="svm-c-val">1.0</span></label>
+        <input type="range" id="svm-c" min="0.1" max="5" step="0.1" value="1" oninput="document.getElementById('svm-c-val').textContent=Number(this.value).toFixed(1)">
+      </div>
+      <div class="btn-row">
+        <button class="action" onclick="trainSVM()">Train SVM</button>
+        <button class="action secondary" onclick="initSVMData()">New Data</button>
+      </div>
+      <div class="metrics">
+        <div class="metric-box"><div class="m-label">Accuracy</div><div class="m-val" id="svm-accuracy">0%</div></div>
+        <div class="metric-box"><div class="m-label">Support Vectors</div><div class="m-val" id="svm-support">0</div></div>
+        <div class="metric-box" style="grid-column: span 2;"><div class="m-label">Decision Boundaries</div><div class="m-val" id="svm-model" style="font-size: 0.85rem;">Not trained</div></div>
+      </div>
+    </aside>
+    <section class="canvas-card">
+      <canvas id="svm-canvas" width="760" height="570"></canvas>
+      <div class="hint">Credit Risk: Credit Score (X) vs Debt Ratio (Y). Linear SVM with one-vs-one multi-class support.</div>
+    </section>
+  </main>
+
+  <!-- NAIVE BAYES WORKSPACE -->
+  <main id="bayes-view" class="workspace hidden">
+    <aside class="controls">
+      <div class="control-group">
+        <label>Dataset</label>
+        <select disabled><option>Email Spam (120 Synthetic)</option></select>
+      </div>
+      <div class="btn-row">
+        <button class="action" onclick="fitBayes()">Fit Gaussian Model</button>
+        <button class="action secondary" onclick="initBayesData()">New Data</button>
+      </div>
+      <div class="metrics">
+        <div class="metric-box"><div class="m-label">Accuracy</div><div class="m-val" id="bayes-accuracy">0%</div></div>
+        <div class="metric-box"><div class="m-label">Training Samples</div><div class="m-val" id="bayes-count">0</div></div>
+        <div class="metric-box" style="grid-column: span 2;"><div class="m-label">Class Means (x, y)</div><div class="m-val" id="bayes-means" style="font-size: 0.85rem;">Not fitted</div></div>
+      </div>
+    </aside>
+    <section class="canvas-card">
+      <canvas id="bayes-canvas" width="760" height="570"></canvas>
+      <div class="hint">Email Spam: Word Count (X) vs Link Count (Y). Gaussian Naive Bayes classifies Ham vs Spam.</div>
+    </section>
+  </main>
+
+  <!-- RANDOM FOREST WORKSPACE -->
+  <main id="forest-view" class="workspace hidden">
+    <aside class="controls">
+      <div class="control-group">
+        <label>Dataset</label>
+        <select disabled><option>Sensor Failure (160 Synthetic)</option></select>
+      </div>
+      <div class="control-group">
+        <label>Number of Trees <span id="forest-count-val">15</span></label>
+        <input type="range" id="forest-count" min="3" max="31" step="2" value="15" oninput="document.getElementById('forest-count-val').textContent=this.value">
+      </div>
+      <div class="control-group">
+        <label>Maximum Tree Depth <span id="forest-depth-val">4</span></label>
+        <input type="range" id="forest-depth" min="1" max="7" value="4" oninput="document.getElementById('forest-depth-val').textContent=this.value">
+      </div>
+      <div class="btn-row">
+        <button class="action" onclick="trainForest()">Train Forest</button>
+        <button class="action secondary" onclick="initForestData()">New Data</button>
+      </div>
+      <div class="metrics">
+        <div class="metric-box"><div class="m-label">Accuracy</div><div class="m-val" id="forest-accuracy">0%</div></div>
+        <div class="metric-box"><div class="m-label">Trees</div><div class="m-val" id="forest-trees">0</div></div>
+      </div>
+    </aside>
+    <section class="canvas-card">
+      <div class="hint">Random Forest: Bootstrap aggregation with random feature selection per split on sensor failure data.</div>
+      <div id="forest-dataset-table" class="dataset-table-wrap"></div>
+      <canvas id="forest-structure-canvas" class="boosting-structure" width="760" height="360"></canvas>
+      <pre class="rules" id="forest-rules"></pre>
+    </section>
+  </main>
+
+  <!-- NEURAL NETWORK WORKSPACE -->
+  <main id="nn-view" class="workspace hidden">
+    <aside class="controls">
+      <div class="control-group">
+        <label>Dataset</label>
+        <select disabled><option>Spiral (200 Synthetic, Nonlinear)</option></select>
+      </div>
+      <div class="control-group">
+        <label>Optimizer</label>
+        <select id="nn-optimizer" onchange="resetNetwork()">
+          <option value="sgd">SGD (Vanilla)</option>
+          <option value="momentum">Momentum (beta=0.9)</option>
+          <option value="nesterov">Nesterov Accelerated</option>
+          <option value="adam" selected>Adam</option>
+          <option value="adamw">AdamW (Weight Decay)</option>
+        </select>
+      </div>
+      <div class="control-group">
+        <label>Weight Initialization</label>
+        <select id="nn-init" onchange="resetNetwork()">
+          <option value="he" selected>He (Recommended)</option>
+          <option value="xavier">Xavier / Glorot</option>
+          <option value="random">Random Normal</option>
+          <option value="zero">Zero</option>
+        </select>
+      </div>
+      <div class="control-group">
+        <label>Learning Rate <span id="nn-rate-val">1.00</span></label>
+        <input type="range" id="nn-rate" min="0.05" max="2.0" step="0.05" value="1" oninput="document.getElementById('nn-rate-val').textContent=Number(this.value).toFixed(2)">
+      </div>
+      <div class="control-group">
+        <label>Epochs (batch run) <span id="nn-epochs-val">500</span></label>
+        <input type="range" id="nn-epochs" min="50" max="3000" step="50" value="500" oninput="document.getElementById('nn-epochs-val').textContent=this.value">
+      </div>
+      <div class="btn-row">
+        <button class="action" onclick="runNEpochs()">Run N Epochs</button>
+        <button class="action" id="nn-run-btn" onclick="toggleNetwork()">Train</button>
+      </div>
+      <div class="btn-row">
+        <button class="action secondary" onclick="resetNetwork()">Reset Network</button>
+        <button class="action secondary" onclick="initNetworkData()">New Data</button>
+      </div>
+      <div class="metrics">
+        <div class="metric-box"><div class="m-label">Epoch</div><div class="m-val" id="nn-epoch">0</div></div>
+        <div class="metric-box"><div class="m-label">Accuracy</div><div class="m-val" id="nn-accuracy">0%</div></div>
+        <div class="metric-box"><div class="m-label">Training Time</div><div class="m-val" id="nn-time">0ms</div></div>
+        <div class="metric-box"><div class="m-label">Architecture</div><div class="m-val" style="font-size: 0.85rem;">2 &rarr; 8 &rarr; 1</div></div>
+      </div>
+    </aside>
+    <section class="canvas-card">
+      <canvas id="nn-canvas" width="760" height="570"></canvas>
+      <div class="hint">Spiral dataset: requires nonlinear boundary. Compare optimizers & initializations; use Run N Epochs for batch training.</div>
+    </section>
+  </main>
+
+  <!-- DBSCAN WORKSPACE -->
+  <main id="dbscan-view" class="workspace hidden">
+    <aside class="controls">
+      <div class="control-group">
+        <label>Neighborhood Radius <span id="db-eps-val">0.09</span></label>
+        <input type="range" id="db-eps" min="0.03" max="0.2" step="0.005" value="0.09" oninput="document.getElementById('db-eps-val').textContent=Number(this.value).toFixed(3); runDBSCAN()">
+      </div>
+      <div class="control-group">
+        <label>Minimum Neighbors <span id="db-min-val">5</span></label>
+        <input type="range" id="db-min" min="2" max="12" value="5" oninput="document.getElementById('db-min-val').textContent=this.value; runDBSCAN()">
+      </div>
+      <div class="btn-row">
+        <button class="action" onclick="runDBSCAN()">Run DBSCAN</button>
+        <button class="action secondary" onclick="initDBSCANData()">New Data</button>
+      </div>
+      <div class="metrics">
+        <div class="metric-box"><div class="m-label">Clusters</div><div class="m-val" id="db-clusters">0</div></div>
+        <div class="metric-box"><div class="m-label">Noise Points</div><div class="m-val" id="db-noise">0</div></div>
+      </div>
+    </aside>
+    <section class="canvas-card">
+      <canvas id="db-canvas" width="760" height="570"></canvas>
+      <div class="hint">DBSCAN groups dense neighborhoods without choosing K in advance; noise points are shown in gray.</div>
+    </section>
+  </main>
+
+  <!-- PCA WORKSPACE -->
+  <main id="pca-view" class="workspace hidden">
+    <aside class="controls">
+      <div class="control-group">
+        <label>Data Correlation <span id="pca-corr-val">0.85</span></label>
+        <input type="range" id="pca-corr" min="0" max="0.98" step="0.01" value="0.85" oninput="document.getElementById('pca-corr-val').textContent=Number(this.value).toFixed(2); initPCAData()">
+      </div>
+      <button class="action secondary" onclick="initPCAData()">New Data</button>
+      <div class="metrics">
+        <div class="metric-box"><div class="m-label">PC1 Variance</div><div class="m-val" id="pca-variance">0%</div></div>
+        <div class="metric-box"><div class="m-label">PC2 Variance</div><div class="m-val" id="pca-variance2">0%</div></div>
+        <div class="metric-box" style="grid-column: span 2;"><div class="m-label">Principal Component 1</div><div class="m-val" id="pca-vector" style="font-size: 0.95rem;">(0, 0)</div></div>
+      </div>
+    </aside>
+    <section class="canvas-card">
+      <canvas id="pca-canvas" width="760" height="570"></canvas>
+      <div class="hint">PCA projects correlated 2D data onto its direction of greatest variance.</div>
+    </section>
+  </main>
+
+  <!-- GRADIENT DESCENT WORKSPACE -->
+  <main id="gd-view" class="workspace hidden">
+    <aside class="controls">
+      <div class="control-group">
+        <label>Loss Surface Function</label>
+        <select id="gd-surface" onchange="resetGD()">
+          <option value="bowl">Anisotropic Bowl (Ill-conditioned)</option>
+          <option value="rosenbrock">Rosenbrock Banana Valley</option>
+          <option value="saddle">Saddle Point + Local Minima</option>
+        </select>
+      </div>
+      <div class="control-group">
+        <label>Optimizer</label>
+        <select id="gd-opt" onchange="resetGDPath()">
+          <option value="sgd">Vanilla Gradient Descent</option>
+          <option value="momentum">Momentum (beta=0.9)</option>
+          <option value="adam">Adam (Adaptive Moments)</option>
+        </select>
+      </div>
+      <div class="control-group">
+        <label>Learning Rate <span id="gd-lr-val">0.04</span></label>
+        <input type="range" id="gd-lr" min="0.005" max="0.25" step="0.005" value="0.04" oninput="document.getElementById('gd-lr-val').textContent=this.value">
+      </div>
+      <div class="btn-row">
+        <button class="action" onclick="stepGD()">Step</button>
+        <button class="action" id="gd-run-btn" onclick="toggleRunGD()">Auto Run</button>
+      </div>
+      <button class="action secondary" onclick="resetGD()">Reset Position</button>
+      <div class="metrics">
+        <div class="metric-box"><div class="m-label">Step Count</div><div class="m-val" id="gd-iter">0</div></div>
+        <div class="metric-box"><div class="m-label">Current Loss</div><div class="m-val" id="gd-loss">0.000</div></div>
+        <div class="metric-box" style="grid-column: span 2;"><div class="m-label">Coordinates</div><div class="m-val" id="gd-coords" style="font-size: 0.95rem;">(0.00, 0.00)</div></div>
+      </div>
+    </aside>
+    <section class="canvas-card">
+      <canvas id="gd-canvas" width="760" height="570"></canvas>
+      <div class="hint">Click anywhere on the contour heatmap to drop the starting parameter weights.</div>
+    </section>
+  </main>
+
+  <script src="js/utils.js"></script>
+  <script src="js/algorithms/kmeans.js"></script>
+  <script src="js/algorithms/knn.js"></script>
+  <script src="js/algorithms/adaboost.js"></script>
+  <script src="js/algorithms/catboost.js"></script>
+  <script src="js/algorithms/xgboost.js"></script>
+  <script src="js/algorithms/linear-regression.js"></script>
+  <script src="js/algorithms/logistic-regression.js"></script>
+  <script src="js/algorithms/decision-tree.js"></script>
+  <script src="js/algorithms/svm.js"></script>
+  <script src="js/algorithms/naive-bayes.js"></script>
+  <script src="js/algorithms/random-forest.js"></script>
+  <script src="js/algorithms/neural-network.js"></script>
+  <script src="js/algorithms/dbscan.js"></script>
+  <script src="js/algorithms/pca.js"></script>
+  <script src="js/algorithms/gradient-descent.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
